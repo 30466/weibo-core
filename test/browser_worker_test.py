@@ -46,10 +46,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(browser_runtime.launch_browser(self.chromium), "started")
         self.chromium.launch.assert_called_with(headless=False, executable_path=str(new))
 
-    def test_empty_cache_never_uses_system_browser(self):
+    def test_empty_cache_uses_chrome_then_reports_install_command(self):
+        browser_runtime.launch_browser(self.chromium)
+        self.chromium.launch.assert_called_once_with(headless=False, channel="chrome")
+        self.chromium.launch.side_effect = browser_runtime.SyncError("missing")
         with self.assertRaisesRegex(RuntimeError, "install chromium"):
             browser_runtime.launch_browser(self.chromium)
-        self.chromium.launch.assert_not_called()
+
 
 
 class WorkerTests(unittest.TestCase):

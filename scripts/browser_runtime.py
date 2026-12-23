@@ -1,4 +1,4 @@
-"""Only launch browser binaries in the active Playwright Chromium cache."""
+"""Prefer cached Chromium, then use system Chrome with a temporary profile."""
 import os
 import sys
 from pathlib import Path
@@ -36,7 +36,7 @@ def candidates(chromium):
 
 
 def unavailable():
-    return RuntimeError('没有可启动的 Playwright Chromium，未调用系统 Chrome。请执行：'
+    return RuntimeError('缓存 Chromium 和系统 Chrome 均无法启动。请执行：'
                         f'"{sys.executable}" -m playwright install chromium')
 
 
@@ -49,7 +49,12 @@ def launch_browser(chromium):
             continue
         print(f"已启动 Chromium：{path}", file=sys.stderr)
         return browser
-    raise unavailable()
+    try:
+        browser = chromium.launch(headless=False, channel="chrome")
+    except SyncError as error:
+        raise unavailable() from error
+    print("已启动系统 Chrome（临时配置）", file=sys.stderr)
+    return browser
 
 
 async def launch_browser_async(chromium):
@@ -61,7 +66,12 @@ async def launch_browser_async(chromium):
             continue
         print(f"已启动 Chromium：{path}", file=sys.stderr)
         return browser
-    raise unavailable()
+    try:
+        browser = await chromium.launch(headless=False, channel="chrome")
+    except AsyncError as error:
+        raise unavailable() from error
+    print("已启动系统 Chrome（临时配置）", file=sys.stderr)
+    return browser
 
 
 if __name__ == "__main__":
@@ -74,7 +84,7 @@ if __name__ == "__main__":
         try:
             page = browser.new_page()
             page.set_content("<h1>weibo-core · Browser OK</h1>")
-            print("启动成功 chromium", browser.version)
+            print("启动成功", browser.version)
             page.wait_for_timeout(2000)
         finally:
             browser.close()
