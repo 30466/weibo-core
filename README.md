@@ -2,6 +2,12 @@
 
 适合在终端或没有桌面的服务器上运行。CLI 直接请求微博接口，按顺序抓取高级搜索和主页时间线。二维码登录失败时可借助浏览器获取登录凭证，程序不会自动切换到浏览器回补帖子。
 
+## 本分支需要安装浏览器吗？
+
+`api-only` 使用 Node.js 和 HTTP 接口，正常登录、抓取及下载均无需 Python、Playwright 或 Chromium。运行 `npm install`、`npm run build`，再用 `node bin/weibo.js status` 检查会话。没有凭证时执行 `node bin/weibo.js login` 并等待终端二维码。
+
+如果需要可见浏览器登录和双源滚动采集，请先切换到 `main`，再按[浏览器安装与自检说明](https://github.com/30466/weibo-core/tree/main#安装与登录)操作。该分支优先使用 Playwright 配套的 Chromium，再尝试同一缓存里的其他完整版本。浏览器自检脚本只在 `main` 提供。
+
 ## 两个版本怎么选
 
 | 功能 | `api-only` · 纯 API 版 | `main` · 浏览器自动化版 |
