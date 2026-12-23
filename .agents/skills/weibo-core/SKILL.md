@@ -1,44 +1,13 @@
 ---
 name: weibo-core
-description: Operate the local weibo-core CLI to log in to Weibo, resolve account names or UIDs, crawl/export posts, download original images, highest-available-quality videos, and Weibo audio, and process TXT account lists. Use this skill whenever the user asks to抓取微博账号帖子、按微博名称或 UID 导出、批量同步微博账号、下载微博原图、视频或音频、检查微博登录，或处理 weibo-core。登录默认使用纯 HTTP 二维码；二维码持续失败时，本技能必须让用户选择是否使用当前 Agent 已有的浏览器自动化能力作为备用方案。
+description: Operate the local weibo-core CLI to log in to Weibo, resolve account names or UIDs, crawl/export posts, download original images, highest-available-quality videos, and Weibo audio, and process TXT account lists. Use this skill whenever the user asks to抓取微博账号帖子、按微博名称或 UID 导出、批量同步微博账号、下载微博原图、视频或音频、检查微博登录，或处理 weibo-core。浏览器版使用可见 Chromium 登录和双源翻页。
 ---
 
 # weibo-core
 
-在项目根目录执行命令。这个 CLI 的帖子抓取始终使用 HTTP API；浏览器只可能用于取得登录 Cookie。
+在项目根目录确认 Node.js 20+、已安装依赖、Chromium 和可导入 Playwright 的 Python。可通过 `WEIBO_PYTHON` 指定解释器。不要自动安装浏览器或控制库。源码修改后运行 `npm run build`。
 
-## 开始前
-
-1. 检查 Node.js 版本满足 20+。
-2. 已安装依赖时直接复用；缺少 `node_modules` 时运行 `npm install`。源码或依赖发生变化后运行 `npm run build`。
-3. 运行 `node bin/weibo.js status`。凭证有效时直接抓取，不要重复登录。
-
-## 登录决策
-
-1. 没有有效凭证时，默认运行 `node bin/weibo.js login`。它使用纯 HTTP Passport 二维码，不启动浏览器，并在新二维码生成后等待同步窗口再展示。
-2. 如果二维码连续失效、超时或用户明确要求浏览器登录，先向用户说明并让其选择：
-   - 重试纯 HTTP 二维码；
-   - 使用浏览器备用登录。
-3. 未经用户选择，不要自行启动可见浏览器。只有用户明确要求退出登录时才运行 `node bin/weibo.js logout`。
-
-## 浏览器备用登录
-
-浏览器流程由当前 AI Agent 自己已有的工具完成，项目不绑定 Playwright、Puppeteer 或任何浏览器控制库。
-
-1. 检查当前环境已有的浏览器自动化能力，例如 agent-browser、已连接的 Chrome/in-app Browser、现成的 Playwright CLI，或用户指定的工具。
-2. 检查是否已有可用 Chrome/Chromium 二进制。不要因为缺少工具或二进制而自动安装或下载；告诉用户缺少什么，并让用户决定。
-3. 使用可见、隔离的浏览器会话打开 `https://weibo.com/login.php`，让用户在窗口中完成官方登录。优先使用隔离会话，不读取用户日常浏览器的 Cookie 数据库。
-4. 登录完成后，通过浏览器工具或 CDP 获取包含 HttpOnly 项的 Cookie。只收集微博登录所需域：`.weibo.com`、`.weibo.cn`、`.sina.com.cn`；确认至少包含 `SUB`。
-5. 不要在对话或日志中打印 Cookie。把拼成 `name=value; name=value` 的完整 Cookie 直接传给以下命令的标准输入：
-
-   ```bash
-   node bin/weibo.js import-cookie
-   ```
-
-   该命令会在线校验 Cookie，并以 `0600` 权限保存到 `.cache/weibo/credential.json`。
-6. 保存成功后关闭隔离浏览器，再运行 `node bin/weibo.js status`。验证有效后才开始抓取。
-
-如果当前浏览器工具无法安全取得 HttpOnly Cookie，就停止并说明限制，不要改用 `document.cookie` 冒充完整凭证。
+先运行 `node bin/weibo.js status`。有效时直接使用已有会话，失效时运行 `node bin/weibo.js login` 打开可见官方登录页，由用户完成登录。无需等待 60 秒。校验成功才保存凭证。只有用户明确要求时运行 `logout`。
 
 ## 抓取命令
 
@@ -74,23 +43,13 @@ TXT 每行可写数字 UID、微博主页 URL 或账号名称；空行、`#` 注
 
 批量 `sync` 会在正式抓取前先读取每个已解析账号的 `statuses_count`，仅作为规模估计并按从多到少排序；该数字不是最终帖子数，预检失败的账号排在末尾并在导出时重试。排序不改变账号并发、两个接口的顺序或并集规则。
 
-默认导出会持续请求后续页直至两个数据源自然耗尽。不要用浏览器滚动帖子列表，也不要把使用 `--limit`、`--max-pages` 或中途失败的结果描述成“全部帖子”。
+默认导出会持续请求后续页直至两个数据源自然耗尽。CLI 使用可见网页滚动两个列表。不要把使用 `--limit`、`--max-pages` 或中途失败的结果描述成“全部帖子”。
 
 终端提示“已自动排除非本人/无作者占位”表示列表接口混入了顶层作者 UID 不等于目标账号，或没有有效作者 UID 的对象；常见来源是“她赞过/她评论过”的活动卡、推荐/广告卡片，以及删除或私密后留下的空占位。这不是请求失败，也不是正文详情失败。目标账号自己的原创和转发仍会保留；同一对象若被两个分页源各返回一次，过滤计数可能各计一次。
 
-## 抓取参数保护
+## 浏览器分页
 
-真实批量测试中，已观察到的 414 全部来自旧时间线 `/ajax/statuses/mymblog` 的大账号分页；高级搜索 `searchProfile` 和正文详情 `longtext` 没有出现同类失败。三个阶段使用独立客户端，自动大账号保护只作用于旧时间线。旧时间线必须先以并发 1 从第 1 页起完成所有资料数超过 1200 条的大账号，之后才放行普通账号并发 2；不要让普通账号提前与超量阶段混跑。
-
-分析性能日志时，账号完成行的“用时”从该账号 worker 开始计时，包含等待旧时间线阶段/槽位的时间；并发账号的计时区间互相重叠，不能相加。判断整批耗时以末尾“总用时”为准，阶段细节以高级搜索、旧时间线和正文详情的开始/完成行判断。
-
-除非用户明确要求进行新的对照实验，Agent 最好不要修改这些参数，也不要主动附加 `--concurrency`、`--feed-concurrency`、`--detail-concurrency`、`--delay` 或 `--safe` 覆盖默认值。实测缩短或取消暂停、提高旧时间线并发、统一全局降速，或者改变重试等待，都可能增加 414 重试、显著拖慢整批，甚至导致抓取失败。完整试验过程和取值依据见 `README.md` 的“为什么旧时间线使用不同参数”和“控制变量记录”。
-
-只有用户明确要求整次命令全程采用保守参数时才使用 `--safe`。遇到 414、418、429 等可重试响应时，让 CLI 保留进度并自动重试当前页；等待期间不要另启抓取进程。
-
-当同一页第 3 次仍失败时，先运行 `status` 区分登录失效与风控；凭证仍有效时稍后单独重试失败账号。项目本身不配置或管理代理；若用户的 VPN 已接管系统流量，CLI 保持默认网络请求即可。不要将仅自己可见/粉丝可见造成的帖子数缺口解释为 HTTP 414。
-
-做长时间性能对照时必须保持 macOS 唤醒（可由 Agent 用 `caffeinate -i` 包裹测试命令）。系统睡眠时进程会暂停，唤醒后虽能续跑，但墙钟耗时会计入睡眠时间，不能用来比较参数。
+由 CLI 直接控制可见 Chromium，先提交六项全选的高级搜索，再重新打开主页翻页。名称查询、资料、正文和媒体详情在另一个可见 Chromium 页面同源请求，下载文件仍用原下载器。默认所有账号共享两个活动槽位。使用 `--slots N` 指定槽位数。仅传旧并发参数时保留原调度。三槽实测遇到 414，不能保证两槽始终不会限流。网页报错时检查窗口和终端显示的来源、页码，不把受限、失败或停滞当作自然耗尽。不要另开进程反复请求被限制的页面。长时间对照可使用 macOS 的 `caffeinate -i` 保持唤醒。
 
 ## 输出边界
 

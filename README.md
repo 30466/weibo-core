@@ -1,12 +1,14 @@
-# weibo-core · 纯 API 版（main，默认分支）
+# weibo-core · 浏览器自动化版（main，默认分支）
 
-适合在终端或没有桌面的服务器上运行。CLI 直接请求微博接口，按顺序抓取高级搜索和主页时间线。二维码登录失败时可借助浏览器获取登录凭证，程序不会自动切换到浏览器回补帖子。
+适合在桌面上观察抓取过程。Playwright 打开可见 Chromium，先提交高级搜索并滚动结果，再重新打开主页翻页。账号查询、正文和音频标题补全由浏览器页面发起，媒体文件仍由原下载器传输。
+
+[直接查看 Playwright 与 Chromium 安装步骤](#安装与登录)
 
 ## 两个版本怎么选
 
-| 功能 | `main` · 纯 API 版 | `browser-automation` · 浏览器自动化版 |
+| 功能 | `api-only` · 纯 API 版 | `main` · 浏览器自动化版 |
 | --- | --- | --- |
-| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chrome、装有 Playwright 的 Python 3 |
+| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chromium、装有 Playwright 的 Python 3 |
 | 首次登录 | 终端二维码，默认等待 60 秒再展示 | 直接打开微博官方登录页 |
 | 帖子采集 | HTTP 请求两个列表接口 | 操作网页并读取两个列表的响应 |
 | 默认批量调度 | 3 个账号并发，主页翻页先串行处理大账号，再并行处理最多 2 个普通账号 | 大小账号共用 2 个活动槽位，完成一个就补入下一个 |
@@ -15,13 +17,13 @@
 两版都保留本人原创和转发，按帖子 ID 合并去重，导出 JSON 和 CSV。高级搜索结果可能随时间波动，两次导出的帖子集合可能不同。两版都可能遇到微博限流。
 
 <details>
-<summary>仅在需要切换版本时展开 · 切换到浏览器自动化版</summary>
+<summary>仅在需要切换版本时展开 · 切换到纯 API 版</summary>
 
-查看目标分支（[GitHub](https://github.com/30466/weibo-core/tree/browser-automation) · [Gitee](https://gitee.com/albert-chen04/weibo-core/tree/browser-automation)）。切换版本后请重新构建，以免 CLI 继续运行上一个版本的编译文件。
+查看目标分支（[GitHub](https://github.com/30466/weibo-core/tree/api-only) · [Gitee](https://gitee.com/albert-chen04/weibo-core/tree/api-only)）。切换版本后请重新构建，以免 CLI 继续运行上一个版本的编译文件。
 
 ```bash
 git fetch origin
-git -c checkout.defaultRemote=origin switch browser-automation
+git -c checkout.defaultRemote=origin switch api-only
 npm install
 npm run build
 ```
@@ -42,7 +44,7 @@ npm run build
 
 ## 实现选择
 
-核心抓取直接调用微博 JSON 接口，不依赖页面 DOM：
+CLI 通过 Playwright 操作微博个人页并读取网页实际返回的列表响应。名称查询、账号资料、长正文、音频标题和媒体详情由另一个可见的 Chromium 页面通过同源 fetch 发出，查询进度显示在页面右上角。需要搜索结果 HTML 时打开搜索页。文件传输仍由原下载器处理，以保留断点续传和 CDN 凭证隔离。涉及的端点如下。
 
 - 名称搜索：`weibo.com/ajax/side/search`；
 - 账号资料：`weibo.com/ajax/profile/info?uid=...`；
@@ -56,7 +58,7 @@ npm run build
 ### 调研来源与实现边界
 
 - [dataabc/weibo-crawler](https://github.com/dataabc/weibo-crawler)：用于了解按单个/多个 UID 或 TXT 配置抓取、原创与转发建模、增量更新及 JSON/CSV 导出的成熟产品形态。该项目是基于移动版微博的 Python 爬虫，与本项目使用的桌面端 `weibo.com/ajax` 接口和 TypeScript 代码结构不同。其仓库当前未提供明确的 `LICENSE` 文件，因此本项目没有复制或改写其源代码，只参考功能需求和公开输出设计。
-- [NanmiCoder/MediaCrawler 的微博客户端](https://github.com/NanmiCoder/MediaCrawler/blob/main/media_platform/weibo/client.py)：用于验证“浏览器只负责取得/刷新 Cookie，后续内容抓取由 HTTP 客户端调用 API”这一架构可行，也参考了请求重试、Cookie 更新和移动端容器接口的处理思路。MediaCrawler 依赖 Playwright 页面并使用 `m.weibo.cn`，本项目则默认通过微博 Passport 的纯 HTTP 二维码取得 Cookie，帖子抓取使用 `weibo.com/ajax`，仅把 Agent 已有浏览器作为登录备用方案。MediaCrawler 采用 `NON-COMMERCIAL LEARNING LICENSE 1.1`；本项目没有复制或改写其代码。
+- [NanmiCoder/MediaCrawler 的微博客户端](https://github.com/NanmiCoder/MediaCrawler/blob/main/media_platform/weibo/client.py)：用于验证“浏览器只负责取得/刷新 Cookie，后续内容抓取由 HTTP 客户端调用 API”这一架构可行，也参考了请求重试、Cookie 更新和移动端容器接口的处理思路。本分支通过可见浏览器读取桌面端列表。MediaCrawler 采用 `NON-COMMERCIAL LEARNING LICENSE 1.1`；本项目没有复制或改写其代码。
 - [jackwener/weibo-cli 的二维码登录实现](https://github.com/jackwener/weibo-cli/blob/main/weibo_cli/auth.py)：本项目的 Passport 二维码认证流程由其 Python 实现改写为 TypeScript，包括取得 `X-CSRF-TOKEN`、申请二维码、终端展示、轮询扫码状态和跟随 SSO 跨域地址换取 Cookie。上游在 `pyproject.toml` 和 README 中声明 Apache-2.0；本项目保留来源说明，并在 [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) 附上许可证文本。TypeScript 版本另外实现了 `tough-cookie` CookieJar、二维码 PNG、激活延迟、凭证校验与项目内 `0600` 存储，不使用其 Python 包，也不读取本机浏览器 Cookie。
 - [yt-dlp 的 Weibo extractor](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/weibo.py)：用于核对公开微博视频详情入口、`playback_list` 画质信息和旧版 `tv/api/component` 回退行为。yt-dlp 使用 Unlicense；本项目的下载器为独立 TypeScript 实现，并保留来源及 [`LICENSES/Unlicense.txt`](LICENSES/Unlicense.txt)。
 - `gbandszxc/weibo-image-downloader` 与 `JeffreyCA/weibo-video-downloader`：仅用于对照公开可观察的图片/视频字段及产品行为。两者调研时没有仓库级许可证，因此本项目没有复制、翻译或改写其代码。
@@ -70,7 +72,7 @@ npm run build
 | [`yt-dlp` Weibo extractor](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/weibo.py) | 可验证微博详情接口、视频播放信息和旧版组件接口的关系；适合做字段和回退路径的交叉核对 | `src/api/media.ts` 解析 `playback_list`，按质量/像素/码率排序，并在缺少播放列表时回退 `tv/api/component` | yt-dlp 使用 [The Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE)；本项目独立重写并附许可证文本 |
 | [`gbandszxc/weibo-image-downloader`](https://github.com/gbandszxc/weibo-image-downloader) | 公开说明覆盖微博原图、GIF、Live Photo 和混合媒体；后续版本强调从 `pic_ids/pic_infos` 识别 Live Photo | 交叉核对 `pic_infos`、`largest`、GIF 和 Live Photo 的媒体拆分 | 调研时未发现仓库级 LICENSE；只参考行为，不复制或翻译代码 |
 | [`dataabc/weibo-crawler`](https://github.com/dataabc/weibo-crawler) | 成熟的账号/TXT 输入、帖子导出和原创/转发嵌套结构 | 参考输入、导出和转发建模的功能边界 | 调研时未发现明确 LICENSE；只参考功能，不复制代码 |
-| [`NanmiCoder/MediaCrawler`](https://github.com/NanmiCoder/MediaCrawler/blob/main/media_platform/weibo/client.py) | “浏览器取得 Cookie，HTTP 客户端调用接口”的架构可行；其微博客户端使用移动端容器接口 | 保持 Cookie 与 API 客户端分离，但本项目默认 Passport 纯 HTTP 二维码登录，帖子接口使用 `weibo.com/ajax` | 参考文件声明 `NON-COMMERCIAL LEARNING LICENSE 1.1`；本项目没有复制或改写其代码 |
+| [`NanmiCoder/MediaCrawler`](https://github.com/NanmiCoder/MediaCrawler/blob/main/media_platform/weibo/client.py) | “浏览器取得 Cookie，HTTP 客户端调用接口”的架构可行；其微博客户端使用移动端容器接口 | 保持 Cookie 与 API 客户端分离，监听桌面端列表响应 | 参考文件声明 `NON-COMMERCIAL LEARNING LICENSE 1.1`；本项目没有复制或改写其代码 |
 | [`JeffreyCA/weibo-video-downloader`](https://github.com/JeffreyCA/weibo-video-downloader) | 用于对照微博视频链接提取和浏览器端下载行为 | 只做结果行为对照 | 调研时未发现仓库级 LICENSE；不复制代码 |
 
 这些项目的作用不同：yt-dlp 提供可审计的微博解析线索，其他微博项目帮助交叉核对字段、登录方式和功能边界。它们不是运行时依赖；除上文明确说明按 Apache-2.0 改写的二维码登录流程外，下载器是独立的 TypeScript 实现。
@@ -88,66 +90,83 @@ npm run build
 
 因此第二阶段的稳定边界是：第一阶段只保存帖子 ID、发布时间、帖子网页 URL 和媒体统计；第二阶段按年份/月筛选这些稳定字段，再逐条请求详情、下载媒体并记录本地校验值。年份/月筛选是帖子选择，不是 CDN 地址缓存。
 
-### Cookie 与登录边界
+## 安装与登录
 
-- `weibo login` 直接调用微博 Passport 二维码 API，在终端显示二维码并轮询扫码状态；全程不启动浏览器。
-- 扫码确认后，脚本通过 SSO 跨域接口换取 `SUB`/`SUBP` 等 Cookie，并以 `0600` 权限保存到项目 `.cache/weibo/credential.json`。
-- 后续搜索、资料和所有帖子分页都只走 HTTP API，不需要 Playwright、Chromium 或浏览器自动化；但每次 HTTP API 请求仍会自动携带已保存的登录 Cookie。
-- 项目本身不依赖 Playwright/Puppeteer，也不会下载浏览器。二维码持续失败时，可由 AI Agent 在用户同意后调用其已有浏览器工具完成官方登录，再把 Cookie 交给 CLI 校验保存。
-- 2026-08-29 实测完全不带 Cookie 时，`mymblog` 和 `searchProfile` 的第 1 页、第 2 页全部返回 `ok=-100`。因此本项目当前的资料/帖子 API 抓取需要登录态，不能作为匿名爬虫使用。
-- “HTTP 二维码登录”的意思是不启动浏览器也能完成认证，不是跳过登录。扫码换取的 `SUB`/`SUBP` 等 Cookie 就是后续 HTTP 请求的登录凭证；一次登录后会静默复用，所以正常抓取过程不会再弹出登录提示。
-- `WEIBO_COOKIE` 仅作为 CI 或服务器环境的手动后备输入。
+需要 Node.js 20+、Python 3（建议 3.11 或更新版本）和能显示窗口的桌面环境。Node.js 运行 CLI，Python Playwright 负责控制浏览器。**Playwright 库和 Chromium 浏览器二进制需要分开安装**。以下命令均在 `main` 分支的项目根目录运行。
 
-## 安装
+### 1. 安装项目依赖
 
 ```bash
 npm install
 npm run build
 ```
 
-## AI Agent Skill
+### 2. 安装 Python Playwright 和配套 Chromium
 
-项目内置了面向 AI Agent 的操作说明：[`.agents/skills/weibo-core/SKILL.md`](.agents/skills/weibo-core/SKILL.md)。支持项目级 `.agents/skills` 的 Agent 可以在打开本仓库后发现它；其他 Agent 也可以被明确要求先读取该文件，再操作 CLI。Skill 不是运行时依赖，不会安装浏览器、Playwright 或其他控制库。
-
-使用者不需要记忆全部命令，可以直接向 Agent 描述目标，例如：
-
-```text
-检查 weibo-core 登录状态，然后抓取这个 UID 的全部公开帖子。
-读取 accounts.txt，批量同步里面的微博账号；若登录失效先使用默认二维码。
-二维码持续失败时，告诉我可以选择哪些浏览器备用登录方式，不要自动安装工具。
-```
-
-Skill 会约束 Agent 先检查登录状态，默认使用纯 HTTP 二维码，只在用户同意后使用已有浏览器能力；帖子列表始终由 HTTP API 抓取。它还说明了高级搜索与旧时间线求并集、完整性判断、风控重试、媒体输出边界，以及公开测试与本地真实资料的隔离规则。
-
-## 扫码登录（全量抓取需要）
+macOS / Linux（Bash、Zsh）
 
 ```bash
+python3 -m venv .venv
+export WEIBO_PYTHON="$PWD/.venv/bin/python"
+"$WEIBO_PYTHON" -m pip install playwright
+"$WEIBO_PYTHON" -m playwright install chromium
+"$WEIBO_PYTHON" scripts/browser_runtime.py
+```
+
+Windows（PowerShell）
+
+```powershell
+py -3 -m venv .venv
+$env:WEIBO_PYTHON = (Resolve-Path .venv\Scripts\python.exe).Path
+& $env:WEIBO_PYTHON -m pip install playwright
+& $env:WEIBO_PYTHON -m playwright install chromium
+& $env:WEIBO_PYTHON scripts/browser_runtime.py
+```
+
+最后一行是离线自检，打印 Python 和预期的 Chromium 可执行文件路径，打开可见窗口显示 `Browser OK`，约两秒后关闭。看到 `启动成功 chromium` 即可。自检不访问微博，不使用登录凭证。
+
+**让配置在新终端继续生效**：在项目根目录的 `.env` 中添加或更新下面一行，按系统二选一。若已安装 Python Playwright，也可以直接填写对应 Python 解释器的绝对路径，跳过创建环境和安装库的步骤。
+
+```dotenv
+# macOS / Linux
+WEIBO_PYTHON=.venv/bin/python
+# Windows 请改用下一行，删除行首的 # 和空格
+# WEIBO_PYTHON=.venv/Scripts/python.exe
+```
+
+`WEIBO_PYTHON` 指向 Python 解释器，未设置时 CLI 使用 `python3`。单独运行 Python 自检时，直接使用上面的解释器路径即可，Python 脚本不会读取项目的 `.env`。
+
+### 3. 确认浏览器二进制
+
+Playwright 会查找与当前 Python 包版本匹配的 Chromium，无需手动复制可执行文件或安装 ChromeDriver。默认缓存位置如下，具体文件以自检打印的路径为准。
+
+| 系统 | 浏览器缓存目录 |
+| --- | --- |
+| macOS | `~/Library/Caches/ms-playwright` |
+| Linux | `~/.cache/ms-playwright` |
+| Windows | `%USERPROFILE%\AppData\Local\ms-playwright` |
+
+- **出现 `No module named playwright`**：确认当前解释器与 `WEIBO_PYTHON` 指向同一个环境，并用该解释器执行 `-m pip install playwright`。
+- **出现 `Executable doesn't exist` 或 `启动成功 chrome`**：当前环境缺少配套 Chromium 时，程序会尝试系统安装的 Google Chrome。若要使用配套 Chromium，请用同一个解释器重新执行 `-m playwright install chromium`。升级 Playwright 或复用其他项目的环境后也应重新自检。仅运行 `npx playwright install chromium` 可能安装了另一个版本。
+- **自定义缓存目录**：将 `PLAYWRIGHT_BROWSERS_PATH` 设为同一绝对目录，在安装浏览器、自检和运行 CLI 时都保持该环境变量生效。
+- **Linux 缺少系统库**：可用同一解释器执行 `-m playwright install --with-deps chromium`，安装系统依赖可能需要管理员权限。无图形桌面的服务器可使用 `api-only` 分支。
+
+更多信息见 [Playwright Python 安装指南](https://playwright.dev/python/docs/intro)和[浏览器二进制管理](https://playwright.dev/python/docs/browsers)。
+
+### 4. 登录微博
+
+```bash
+node bin/weibo.js status
+# 首次使用或登录失效时
 node bin/weibo.js login
-# 兼容别名
-npm run get-cookie
-```
-
-命令申请二维码后默认等待 60 秒再在终端打印。实测 Passport 新 qrid 在连续登录后可能存在短暂同步/冷却窗口，过早扫码会被手机端误报“二维码已失效”；等待后再扫可以正常完成。用微博 APP 的“扫一扫”扫码并在手机确认，Cookie 会自动保存；不会打开浏览器。等待时间可用 `--activation-delay <秒>` 调整，也可以手动把完整 Cookie 填入 `WEIBO_COOKIE`。
-
-终端二维码同时保存到 `.cache/weibo/login-qr.png`，终端字体或 ANSI 颜色影响扫描时可以直接打开该图片；用 `--qr-file <路径>` 可修改位置。
-
-```bash
-node bin/weibo.js status
-node bin/weibo.js logout
-```
-
-### AI Agent 的浏览器备用登录
-
-浏览器只用于登录，不参与帖子抓取。项目级操作说明位于 [`.agents/skills/weibo-core/SKILL.md`](.agents/skills/weibo-core/SKILL.md)：Agent 应先尝试默认二维码；持续失败时让用户选择是否启用浏览器，并检查自己已有的浏览器工具和二进制，不能自动安装或下载。
-
-浏览器工具取得包含 `SUB` 的完整 Cookie 后，通过标准输入交给 CLI；Cookie 不应作为命令行参数或显示在日志中：
-
-```bash
-node bin/weibo.js import-cookie
 node bin/weibo.js status
 ```
 
-`import-cookie` 会先在线验证，再以 `0600` 权限保存。普通用户无需记忆浏览器自动化命令，直接让支持项目 Skill 的 AI Agent 执行即可。
+`login` 直接打开微博官方登录页，按网页提示登录，无需等待终端二维码。默认等待用户操作 240 秒，可用 `--timeout` 调整。登录跳转后先在线校验，再以 `0600` 权限保存到 `.cache/weibo/credential.json`。已有有效凭证可直接复用。手动配置的 `WEIBO_COOKIE` 优先于保存的凭证。`import-cookie` 仅从标准输入读取，`logout` 删除本地保存的凭证。
+
+每个抓取账号启动一个独立可见的 Chromium 窗口，不访问日常浏览器配置。打开主页并等待初始列表加载，点击搜索框旁的下拉按钮，提交六项全选的高级搜索，逐页滚动。随后重新打开主页，从第一页翻完普通时间线。程序校验来源、UID、页码和搜索选项。若网页重复提交内容一致的第一页，只计一次。请求报错、跳页、超时或需要验证时停止该账号，窗口最多保留 30 秒供检查。遇到页面结构变化请检查终端中的来源和页码。关闭窗口会中断当前账号。
+
+CLI 的 `list`、`export`、`sync` 默认采用以上流程。直接使用 TypeScript 库时，`{ browser: true }` 控制列表窗口。查询与详情由传入的客户端决定，CLI 为它们配置共享的 `BrowserRequests`，在命令结束后关闭。Agent 操作说明见 [SKILL.md](.agents/skills/weibo-core/SKILL.md)。
 
 ## 使用
 
@@ -238,7 +257,7 @@ downloads/{账号名称}/download-manifest.json
 
 下载先写同名 `.part`，中断后再次执行会尝试 HTTP Range 续传；完整文件已存在时默认跳过，`--force` 才重新下载。音频文件使用“音频标题_北京时间发布时间_发布人账号名称.mp3”命名，标题缺失时使用 `audio`。视频使用“微博正文_北京时间发布时间_发布人账号名称.mp4”命名，正文为空时使用 `video`；正文去除 HTML 标记，正文和音频标题均清洗路径非法字符、截取至最多 120 个 UTF-8 字节，发布人名称最多 60 个字节。一条微博解析出多个视频时在扩展名前加 `_v1`、`_v2` 等序号，被转发原帖的视频另加 `retweeted_{原帖ID}` 来源标识；原帖媒体使用原帖的正文、发布时间和发布人。Live Photo 仍使用 `post_lp1.mov` 等原有格式。清单保存相对路径、媒体类型、音视频标题、发布人、发布时间、尺寸、画质、字节数、SHA-256 和完成时间，不保存 Cookie 或临时 CDN URL。解析详情时携带登录 Cookie；拿到签名 URL 后，Cookie 不会转发给微博图片、视频或音频 CDN。
 
-抓取分为三阶段：先完整枚举高级搜索，再完整枚举旧时间线；按微博 ID 求并集去重；最后只对并集中确有截断的微博并发补全正文，并对列表结果缺少标题的微博音频补取稳定标题。三个阶段使用独立客户端，但共享登录会话和请求启动调度器。高级搜索与帖子详情默认保持 300ms；账号资料报告超过 1200 条时，只把该账号的旧时间线客户端切换到 600ms，并在旧时间线每 40 页主动暂停 20 秒。旧时间线实际收集满 1200 条后，该账号后续旧时间线请求提高到 1200ms。快速模式如果遇到可重试的网关、风控或网络异常，也只调整发生异常的阶段客户端。可用 `--safe` 从一开始强制整个命令保守运行，用 `--delay <毫秒>` 调整快速间隔。`--no-full-text` 只跳过长正文补全，不会关闭音频标题补全。
+抓取分为三阶段：先完整枚举高级搜索，再完整枚举旧时间线；按微博 ID 求并集去重；最后只对并集中确有截断的微博并发补全正文，并对列表结果缺少标题的微博音频补取稳定标题。网页决定列表请求节奏。`--delay` 与 `--safe` 控制浏览器页面中的资料、详情等请求。详情请求遇到 414 会分别等待 180 秒和 300 秒后重试。最终仍未补全时终端显示失败条数，导出保留列表提供的内容。`--no-full-text` 只跳过长正文补全，不会关闭音频标题补全。
 
 #### 为什么默认合并两个接口
 
@@ -294,7 +313,7 @@ downloads/{账号名称}/download-manifest.json
 node bin/weibo.js sync accounts.sample.txt
 ```
 
-批量同步默认同时处理 3 个账号。旧时间线先以并发 1 完成预检超过 1200 条的账号，之后普通账号最多允许 2 个同时进入；可用 `--concurrency <N>` 调整账号 worker，用 `--feed-concurrency <N>` 调整普通阶段的旧时间线并发。例如：
+默认让所有账号共用两个活动槽位。若显式传入 `--concurrency` 或 `--feed-concurrency`，且没有指定 `--slots`，则沿用旧调度。旧调度默认同时处理 3 个账号，资料超过 1200 条的大账号先串行翻主页，之后普通账号最多 2 个同时翻主页。
 
 ```bash
 node bin/weibo.js sync accounts.sample.txt --concurrency 3 --feed-concurrency 2 --detail-concurrency 3
@@ -303,75 +322,13 @@ node bin/weibo.js sync accounts.sample.txt --safe
 
 `sync` 正式抓取前会先为 TXT 中已解析的账号请求一次资料接口，读取 `statuses_count` 作为规模估计，并按估计值从多到少安排抓取。这个字段只是调度依据，不代表最终可枚举帖子总数；预检失败的账号会排到末尾并在正式导出时再次尝试。排序主要让大账号更早进入队列，使其分页和可能的重试更早开始，不改变账号并发数或两个接口的合并规则。
 
-#### 为什么旧时间线使用不同参数
-
-多轮真实批量测试中，`searchProfile` 高级搜索和 `longtext` 正文详情都没有出现 414；已观察到的 414 全部来自 `/ajax/statuses/mymblog`，并集中在大账号的深分页。触发后，同一目标的旧时间线连第 1 页都可能继续返回 414，而高级搜索和账号资料仍为 200。另一个约 2200 条的目标却能在相同登录和 IP 下完成，因此客户端只能推断限制可能同时与目标 UID、微博后端分片、Cookie、IP 和请求节奏有关，不能把 414 简化为 URL 太长、登录失效、某一固定页损坏或纯 IP 限流。
-
-基于这个端点差异，最终参数不是三阶段统一降速，而是只给旧时间线增加深分页保护：
-
-最后一轮控制变量进一步把高级搜索与旧时间线拆成独立客户端：此前大账号会让共用的列表客户端整体升到 600ms，实际连高级搜索也会被降速；现在自动大账号保护只把旧时间线升到 600ms，高级搜索继续保持 300ms。两者仍共享登录会话和请求启动调度器，因此没有增加登录或无节制并发。公开回归测试验证了作用域隔离；随后三个真实 TXT 批次全部自然耗尽且没有 414、重试或失败：包含一个约 2860 条大账号的 9 账号批次用时 4分46秒，6 个中小账号批次用时 25秒，包含约 2200 条和 1500 条两个大账号的 10 账号批次用时 7分55秒。旧时间线的其他参数在本轮中均未改变，因此保留这一拆分方案。
-
-| 阶段 | 请求间隔与并发 | 特殊保护 | 选择原因 |
-| --- | --- | --- | --- |
-| 高级搜索 `searchProfile` | 独立客户端 300ms；最多由 3 个账号 worker 同时推进，每个账号内部逐页串行 | 不因账号超过 1200 条而升到 600ms，不使用每 40 页暂停，不切换到深分页 1200ms | 实测未出现 414；与正文详情基础间隔相同，但分页并发模型不同 |
-| 旧时间线 `mymblog` | 先串行枚举所有资料数超过 1200 条的大账号；全部结束后，普通账号最多 2 个同时枚举。大账号实际收集前 1200 条使用 600ms，之后仅该账号、仅此端点使用 1200ms | 每 40 个逻辑分页请求暂停 20 秒；失败页原样重试 | 所有实测 414 都发生在此端点，且集中于深分页 |
-| 正文详情 `longtext` | 独立客户端 300ms，每个账号并发 3 | 不继承旧时间线的 600/1200ms、固定暂停或旧时间线槽位 | 实测未出现 414；并发 10 对总耗时没有有效改善 |
-
-这里的“前 1200 条”是旧时间线本次实际收集并按帖子 ID 去重、过滤非目标作者后的数量，不使用 API 不稳定的 `total` 作为切换依据。某一页可能让计数从 1190 跳到 1208，因此终端切换日志不一定恰好显示 1200；切换只影响下一页及后续旧时间线请求。高级搜索、正文详情和其他账号不会被这个 1200ms 端点级间隔连带降速。
-
-批量任务保留 3 个账号 worker，并共享“请求启动”调度器以错开请求。每个账号的高级搜索、旧时间线和正文详情分别使用独立客户端。旧时间线使用两阶段屏障：先按预检资料数判断超量账号并让其从第 1 页开始串行枚举；只要还有一个超量账号尚未结束旧时间线，普通账号即使已经完成高级搜索也会等待；全部超量账号结束后，普通账号才以并发 2 枚举。预检失败的未知账号按超量账号保守处理，避免绕过屏障；若账号在进入旧时间线前失败，也会释放其阶段名额，避免普通账号永久等待。大账号旧时间线进入保守模式或重试冷却时，不会改变高级搜索和正文详情自身的请求间隔。
-
-终端分页日志不显示不可信的 `已收集 x/API total`。为了避免刷屏，每个数据源只显示“开始”、第 10、20、30…页和“完成”；完成行只报告实际页数、实际收集数和停止原因。API 原始 `total` 保留在 JSON 的 `crawl.sourceStats` 中供调试，但不作为终端进度分母。
-
-账号完成行中的“用时”是该账号的墙钟用时，从账号 worker 输出“开始”时计时，到该账号全部导出完成时结束。它包含高级搜索、等待旧时间线阶段/槽位、旧时间线抓取和正文详情补全，不等于该账号持续发送请求的净耗时。多个账号 worker 会同时启动，因此各账号的计时区间互相重叠，不能把完成行里的用时直接相加；整批实际耗时以最后的“总用时”为准。例如三个超量账号同时开始后依次完成旧时间线，完成行可能分别显示 10、11、16 分钟，其中第二、第三个数字已经包含等待前面账号的时间，三者共同占用的墙钟时间约为最大值 16 分钟，而不是三项之和 37 分钟。
-
-每一页如果返回非空 `since_id`，下一页会同时携带该游标和页码；如果明确返回空游标，则当前页就是自然尾页，不再无游标探测下一页；如果完全没有游标字段，则清除上一页游标并按页码继续。这样可避免服务端重复旧页并误报 `pagination-stalled`。这对深分页很重要：本项目实测旧时间线第 80 页之后，不带正确游标时接口报告数会从约 2860 变成约 2810。
-
-#### 控制变量记录
-
-以下结果来自同一组本地匿名账号批次的重复实测。微博返回集合和风控状态本身会波动，因此这些数据用于解释项目参数如何形成，不代表微博接口的永久阈值。
-
-| 控制变量 | 尝试过的方案 | 观察结果与最终选择 |
-| --- | --- | --- |
-| 两个列表源的执行顺序 | 同账号并行交错；高级搜索完成后再跑旧时间线 | 交错请求曾让高级搜索少 3 条，立即顺序重跑可找回；最终同账号严格顺序、两边完成后求并集 |
-| 保守状态作用域 | 一个大账号使整批全局降速；每账号独立；每账号再按高级搜索、旧时间线、正文详情拆分 | 全局 1200ms 虽曾让约 2860 条目标一次通过，但 10 账号批次增至约 22.5 分钟，441 条正文详情单独约 8 分钟；最终让三个阶段使用独立客户端，自动大账号保护只作用于旧时间线 |
-| 自动大账号保护的阶段范围 | 高级搜索与旧时间线共用客户端，二者均为 600ms；拆成独立客户端，高级搜索 300ms、仅旧时间线 600ms | 三个真实 TXT 批次分别用时 4分46秒、25秒和 7分55秒，全部自然耗尽且没有 414、重试或失败，最终保留拆分方案 |
-| 账号 worker | 3；整体降为 2 | 高级搜索和正文详情没有同类问题，整体降到 2 会浪费吞吐；最终账号 worker 保持 3 |
-| 旧时间线账号并发 | 3；全体 2；超量阶段 1、普通阶段 2 | 新增账号后的 15 账号批次中，两个超量账号在各自第 40 次请求暂停后同时触发 414；这发生在实际收集满 1200 条之前，因此不能等到深分页阈值才降并发。随后让两个超量账号从第 1 页起串行，同一 Cookie 下分别自然耗尽 328 页和 107 页，均未重试。当前改为先串行完成全部超量账号的旧时间线，再放行普通账号并发 2，等待完整 TXT 批次继续验收 |
-| 正文详情并发 | 3；10 | 三个大账号对照总耗时分别为 415.05 秒与 414.29 秒，几乎无收益；最终保留 3 |
-| 大账号基础间隔 | 全局 1200ms；整个账号 600ms；仅旧时间线 600ms | 全局或整个账号降速会无谓拖慢高级搜索和正文详情；最终只让大账号旧时间线前 1200 条使用 600ms，其他两个阶段保持 300ms |
-| 固定暂停时长 | 不暂停；每 40 页暂停 5、10、15、20 秒 | 5/10/15 秒没有稳定消除 414；保留 20 秒时约 2860 条批次为 8分03秒、一次 414，取消暂停后为 12分11秒、连续两次 414，因此恢复 20 秒 |
-| 414 重试等待 | 15/45 秒；120/300 秒；150/300 秒；300/300 秒；180/300 秒 | 短等待和 120/150 秒在对应测试中不足；首次 300 秒能恢复但浪费时间；保留固定暂停时首次 180 秒可恢复并比 300 秒节省 2 分钟，因此最终为 180 秒、300 秒 |
-| 418 重试等待 | 1/2 秒；180/300 秒 | 180 秒等待后可以继续推进并完成图书馆网络下的批次，但尚未完成不同等待值的系统对照；当前 180/300 秒仅作临时保守值，仍待优化 |
-| 深分页间隔 | 旧时间线全程 600ms；全程/全局 1200ms；实际收集 1200 条后由 600ms 切到 1200ms | 最终分段方案中，约 2860 条批次 142 页自然耗尽、无 414，总用时 4分53秒；另一 10 账号批次也无 414，总用时 8分02秒。相较全局 1200ms，保护了风险区间又没有拖慢正文详情和其他账号 |
-| 账号处理顺序 | TXT 原顺序；按资料 `statuses_count` 从多到少 | 预估数不用于判定完整性，但可让超量账号先进入串行旧时间线阶段；全部超量旧时间线结束后，普通阶段再按并发 2 放行，最终保留降序调度 |
-
-最终重试仍是兜底而不是正常流程：414 后保留已收集帖子、当前页码和 `since_id`，第 2 次尝试前只暂停当前账号 180 秒并把其通用后续间隔提高到至少 1500ms；若仍失败，第 3 次尝试前暂停 300 秒并提高到至少 3000ms。不会从第 1 页重新抓取，也不会让其他账号共同等待。最终分段间隔的两批验收没有进入重试，但保留该机制应对微博服务端波动。
-
-HTTP 418 当前同样使用 180 秒、300 秒两档恢复等待，再原样重试失败页；它不会套用 414 专属的后续请求间隔提升，因为 418 可能发生在账号解析、高级搜索或旧时间线等不同端点。这里的 180/300 秒是当前的保守临时值，尚未完成 418 专门的参数对照，后续仍待优化，不应理解为微博规定的固定阈值。
-
-`--safe` 表示整个命令全程使用保守方案：从第一个 HTTP API 请求开始，将 TXT 里所有账号、高级搜索、旧时间线和正文详情都设为至少 600ms；旧时间线仍每 40 页暂停 20 秒，并在实际收集满 1200 条后将该账号后续旧时间线提高到 1200ms。它不改变两阶段屏障：资料数超过 1200 条的账号仍先以并发 1 完成旧时间线，之后普通账号才按 `--feed-concurrency` 进入；账号 worker 由 `--concurrency` 控制。
-
-长时间性能测试必须保持机器唤醒。macOS 睡眠期间 Node.js 进程会暂停，唤醒后可继续完成，但终端墙钟耗时会把睡眠时间一起算入，且可能产生无 HTTP 状态的瞬时网络异常。本项目的一次完整对照因系统多段睡眠被记录为 31 分钟，电源日志确认其中包含约 29 分钟睡眠，该数字不能用来比较抓取参数。
-
-macOS 上做耗时对照时可用 `caffeinate` 仅在命令运行期间防止系统空闲睡眠：
+可用 `--slots N` 让大、小账号共用 N 个活动槽位。账号按预估数量降序排队，从高级搜索到正文补全和写出都占用一个槽位，完成或失败即释放，不等待同组其他账号。此参数优先于 `--concurrency` 和 `--feed-concurrency`，不改变 `--detail-concurrency`。
 
 ```bash
-caffeinate -i node bin/weibo.js sync accounts.sample.txt
+node bin/weibo.js sync accounts.sample.txt --slots 2
 ```
 
-#### 网络环境观察（2026-09-05）
-
-同一批量任务在不同网络下表现差异明显，这次实测提示网络质量可能是触发或放大 418 的因素之一：
-
-- 学校图书馆 Wi‑Fi 实测通常只有约 3–5 Mbps，偶尔低于 1 Mbps，较少时候才能达到约 20 Mbps。`wrs.txt` 的 9 个账号在该网络下仍成功完成（总用时 17 分 45 秒）；大账号旧时间线期间出现过 418，等待 180 秒后可以继续推进并自然耗尽。
-- 宿舍手机热点连接较稳定。同类批量任务在该网络下通常只需约 5–6 分钟，明显快于图书馆网络。
-
-这只是一次带有网络环境差异的现场对照，不能据此把 418 归因于带宽本身；微博端的会话状态、请求节奏、目标账号规模和服务端波动也可能同时影响结果。后续做重试参数实验时，应记录网络类型、稳定性和是否连续运行过其他批次；当前 418 的 180/300 秒等待仍标记为待优化。
-
-仅自己可见、粉丝可见、已删除或索引残留帖子可以造成账号报告数与实际可枚举数不一致：本地登录账号只能取得它本来有权看到的内容。但这些可见性差异通常表现为帖子缺口、空占位或 403，不是 `mymblog` 整个分页请求的 HTTP 414。
-
-只有当前页第 3 次仍失败时，该账号才会被标记为失败，且不会将不完整结果写成成功。这不代表登录过期；可在确认 `node bin/weibo.js status` 有效后，用更大的 `--delay` 单独重跑失败账号。
+账号窗口数量受账号并发控制。另有一个共享的可见查询与详情窗口。主页初次加载也会请求首屏，旧时间线并发限制用于正式翻页阶段。只想逐个观察时使用 `--slots 1`。分段延迟、每 40 页暂停和 HTTP 重试实验记录见 API 版 README。
 
 每行支持以下任一格式，空行和 `#` 注释会被忽略，重复账号会去重：
 
@@ -380,6 +337,25 @@ caffeinate -i node bin/weibo.js sync accounts.sample.txt
 https://weibo.com/u/1000000002
 示例账号乙
 ```
+
+### 对照实验
+
+同一桌面环境的两份 TXT 实测，API 基线来自原版日志与同日对应导出。原槽位组仅用浏览器翻列表。统一两槽组还将查询与补全放入可见浏览器页面。两项变化同时发生，无法单独量化并发或请求方式的影响。
+
+| 样本 | 原版 API | 原槽位浏览器翻页 | 统一两槽浏览器 | 两槽与 API 的 ID 对照 |
+| --- | --- | --- | --- | --- |
+| 15 账号 | 21分35秒 | 13分59秒 | 13分20秒 | 14 个集合相同，API 独有 28 条，浏览器独有 3 条 |
+| 9 账号 | 5分17秒 | 12分05秒 | 3分39秒 | 同一账号名称均未解析，余下 8 个中 6 个集合相同，两版各独有 1 条 |
+
+共同 ID 的顶层正文均一致。差异帖只在高级搜索出现，后一个样本的两个差异账号在同日另一轮 API 快照中与浏览器的 ID 集合完全一致。高级搜索的报告总数、命中范围与来源标记会波动。原槽位组第二批在补正文时遇到 414，等待 180 秒与 300 秒。统一两槽的两批未记录到 414。三槽试验中大账号主页在第 55、57 页收到 414，后续账号首屏也失败，因此中止。实际限制还会受前序流量和会话状态影响，不能由本次测试推断安全阈值。
+
+现在列表收到 HTTP 403、414、418、429 或 432 时停止派发新账号，保留已完成导出。已启动的其他账号仍会完成当前任务。以下脚本仅测两路列表，不用于计算上述完整同步耗时。
+
+```bash
+node scripts/compare-profile-browser.mjs <UID> browser 400
+```
+
+每组依次跑高级搜索和主页，按 ID 比较去重后的并集。第二个参数可用 `browser` 或 `api` 指定先测哪组，组间等待 30 秒。`browser-only` 和 `api-only` 只跑一组。最后一个参数是每个来源的页数上限。仅 `exhausted` 表示两路都自然结束。脚本不补详情、不写导出、API 使用原有重试规则，414 后分别等待 180 秒和 300 秒再请求同一页。浏览器计时包含启动和关闭。连续运行可能受上一组流量影响。
 
 ## 输出字段
 
@@ -511,6 +487,8 @@ const retweets = Object.values(result.posts).filter(post => post.isRetweet)
 不应通过正文是否等于“转发微博”来判断：本人可以在转发时填写任意评论，例如“圣诞树🎄”仍然是 `isRetweet=true` 的转发帖。
 
 ## 测试
+
+运行 `npm test` 检查 Node.js 逻辑。用已安装 Playwright 的解释器运行 `python3 -B test/browser_worker_test.py`，离线测试重复页、跳页、错误响应与游客 Cookie。
 
 ```bash
 npm test
