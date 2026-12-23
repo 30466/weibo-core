@@ -1,4 +1,6 @@
-# weibo-core
+# weibo-core · HTTP API 版
+
+本分支 `api-only` 保留原有的 HTTP 二维码登录与双源 API 分页。需要可见 Chrome 登录、提交高级搜索和滚动主页时，使用 `browser-automation` 分支。两个版本共用相同的去重、导出和媒体下载规则。切换分支后运行 `npm run build`。
 
 微博账号帖子抓取、导出与媒体下载 CLI。第一阶段支持按数字 UID、账号名称或 TXT 批量输入，持续翻页导出稳定的 JSON + CSV；第二阶段可按帖子即时解析并下载原图、GIF、Live Photo 和最高可用画质视频。
 
