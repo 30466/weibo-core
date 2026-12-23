@@ -4,7 +4,7 @@ import json
 import sys
 from urllib.parse import urlencode
 
-from browser_runtime import launch_options
+from browser_runtime import launch_browser_async
 from playwright.async_api import async_playwright
 
 FETCH = """async ({path, params, method, data, headers}) => {
@@ -64,7 +64,7 @@ async def main():
         if name and sep:
             cookies.append(dict(name=name, value=value, domain=".weibo.com", path="/", secure=True))
     async with async_playwright() as p:
-        browser = await p.chromium.launch(**launch_options(p.chromium))
+        browser = await launch_browser_async(p.chromium)
         try:
             context = await browser.new_context()
             await context.add_cookies(cookies)

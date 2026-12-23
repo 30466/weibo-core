@@ -138,7 +138,11 @@ WEIBO_PYTHON=.venv/bin/python
 
 ### 3. 确认浏览器二进制
 
-Playwright 会查找与当前 Python 包版本匹配的 Chromium，无需手动复制可执行文件或安装 ChromeDriver。默认缓存位置如下，具体文件以自检打印的路径为准。
+登录、翻页、查询和正文补全都使用 Playwright 缓存里的浏览器程序。先尝试当前 Playwright 配套的 Chromium，再按修订号从高到低尝试同一缓存中其他可执行的完整版本。全部无法启动时提示安装并退出，不会启动系统 Chrome，也不会自动下载。无需手动复制文件或安装 ChromeDriver。
+
+每次启动都使用临时浏览器配置，不读取日常 Chrome 的用户目录。多个项目可以共用同一个缓存程序，微博登录凭证仍由本项目单独保存。若希望连浏览器程序也不与其他项目共享，可使用下方的自定义缓存目录。
+
+默认缓存位置如下，具体文件以自检打印的路径为准。
 
 | 系统 | 浏览器缓存目录 |
 | --- | --- |
@@ -147,7 +151,7 @@ Playwright 会查找与当前 Python 包版本匹配的 Chromium，无需手动�
 | Windows | `%USERPROFILE%\AppData\Local\ms-playwright` |
 
 - **出现 `No module named playwright`**：确认当前解释器与 `WEIBO_PYTHON` 指向同一个环境，并用该解释器执行 `-m pip install playwright`。
-- **出现 `Executable doesn't exist` 或 `启动成功 chrome`**：当前环境缺少配套 Chromium 时，程序会尝试系统安装的 Google Chrome。若要使用配套 Chromium，请用同一个解释器重新执行 `-m playwright install chromium`。升级 Playwright 或复用其他项目的环境后也应重新自检。仅运行 `npx playwright install chromium` 可能安装了另一个版本。
+- **配套路径和启动路径不同**：以自检的“已启动 Chromium”一行为准。缓存里的程序可能叫 `Google Chrome for Testing`。跨版本能启动不代表所有功能兼容，遇到异常时请用同一解释器运行 `-m playwright install chromium` 安装配套版本。
 - **自定义缓存目录**：将 `PLAYWRIGHT_BROWSERS_PATH` 设为同一绝对目录，在安装浏览器、自检和运行 CLI 时都保持该环境变量生效。
 - **Linux 缺少系统库**：可用同一解释器执行 `-m playwright install --with-deps chromium`，安装系统依赖可能需要管理员权限。无图形桌面的服务器可使用 `api-only` 分支。
 

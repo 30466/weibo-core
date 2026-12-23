@@ -2,11 +2,14 @@
 import runpy
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+import browser_runtime
+
 worker = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "weibo-browser.py"))
 Timeline = worker["Timeline"]
 BrowserError = worker["BrowserError"]
@@ -18,6 +21,35 @@ def reply(number, ids, flags=FLAGS, uid=42, status=200, source=SEARCH):
     url = f"https://weibo.com/ajax/statuses/{source}?uid={uid}&page={number}{flags}"
     data = {"list": [{"id": i} for i in ids]}
     return SimpleNamespace(url=url, status=status, json=lambda: {"ok": 1, "data": data})
+
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.root = Path(cache.name).resolve()
+        self.chromium = Mock(executable_path=str(self.root / "chromium-1234/bin/browser"))
+
+    def binary(self, revision):
+        path = self.root / revision / "bin/browser"
+        path.parent.mkdir(parents=True)
+        path.touch(mode=0o755)
+        return path
+
+    def test_matching_revision_then_newest_cached_browser(self):
+        old = self.binary("chromium-1228")
+        new = self.binary("chromium-1280")
+        exact = self.binary("chromium-1234")
+        self.binary("chromium_headless_shell-1234")
+        self.assertEqual(list(browser_runtime.candidates(self.chromium)), [exact, new, old])
+        self.chromium.launch.side_effect = [browser_runtime.SyncError("failed"), "started"]
+        self.assertEqual(browser_runtime.launch_browser(self.chromium), "started")
+        self.chromium.launch.assert_called_with(headless=False, executable_path=str(new))
+
+    def test_empty_cache_never_uses_system_browser(self):
+        with self.assertRaisesRegex(RuntimeError, "install chromium"):
+            browser_runtime.launch_browser(self.chromium)
+        self.chromium.launch.assert_not_called()
 
 
 class WorkerTests(unittest.TestCase):

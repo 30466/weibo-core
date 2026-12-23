@@ -5,7 +5,7 @@ import time
 from collections import deque
 from urllib.parse import parse_qs, urlsplit
 
-from browser_runtime import launch_options
+from browser_runtime import launch_browser
 from playwright.sync_api import sync_playwright
 
 
@@ -136,7 +136,7 @@ def run(context, page):
 
 def main():
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(**launch_options(playwright.chromium))
+        browser = launch_browser(playwright.chromium)
         try:
             context = browser.new_context()
             page = context.new_page()
