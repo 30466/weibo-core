@@ -61,6 +61,29 @@ class WorkerTests(unittest.TestCase):
         self.timeline.source = SEARCH
         self.timeline.first_ids = [11]
 
+    def test_first_page_recovers_after_server_error(self):
+        replies = iter([reply(1, [], status=500), reply(1, [12])])
+        self.timeline.start = Mock(side_effect=lambda source: self.timeline.capture(next(replies)))
+        self.assertEqual(self.timeline.read(SEARCH, 1)["list"], [{"id": 12}])
+        self.assertEqual(self.timeline.start.call_count, 2)
+        self.timeline.page.wait_for_timeout.assert_any_call(1000)
+
+    def test_first_page_retry_budget_and_denials(self):
+        for status, attempts in [(503, 3), (414, 1), (429, 1), (403, 1)]:
+            with self.subTest(status=status):
+                self.timeline.start = Mock(side_effect=lambda source:
+                                           self.timeline.capture(reply(1, [], status=status)))
+                with self.assertRaisesRegex(BrowserError, f"HTTP {status}"):
+                    self.timeline.read(SEARCH, 1)
+                self.assertEqual(self.timeline.start.call_count, attempts)
+        self.timeline.page.wait_for_timeout.assert_any_call(2000)
+
+    def test_later_page_does_not_restart_from_first(self):
+        self.timeline.capture(reply(2, [], status=500))
+        with self.assertRaisesRegex(BrowserError, "HTTP 500"):
+            self.timeline.read(SEARCH, 2)
+        self.timeline.page.wait_for_timeout.assert_not_called()
+
     def test_duplicate_page_and_other_source_ignored(self):
         for response in (reply(1, [11]), reply(2, [12], source="mymblog"), reply(2, [13])):
             self.timeline.capture(response)

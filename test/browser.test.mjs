@@ -123,3 +123,112 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.equal(result.stdout.match(/\[\d\/3\] \d+ 开始/g)?.length, 2)
   assert.match(result.stderr, /未启动 1 个账号/)
 })
+
+test('browser repeats a stalled search once and preserves both passes', async () => {
+  let searches = 0
+  const result = await fetchAllPosts('42', {
+    browser: true,
+    async readPage(source, page) {
+      if (source === 'profile-feed') return { list: [post(3)], since_id: '' }
+      if (page === 1) searches++
+      if (searches === 1) return { list: [post(1)] }
+      return { list: [post(2), post(3)], since_id: '' }
+    },
+  })
+  assert.equal(searches, 2)
+  assert.equal(result.exhausted, true)
+  assert.equal(result.pagesFetched, 4)
+  assert.equal(result.sourceStats['profile-search'].returnedCount, 3)
+  assert.deepEqual(result.posts.map(p => p.id).sort(), ['1', '2', '3'])
+})
+
+test('persistent duplicate pages remain flagged and do not loop', async () => {
+  let searches = 0
+  const result = await fetchAllPosts('42', {
+    browser: true,
+    async readPage(source) {
+      if (source === 'profile-feed') return { list: [] }
+      searches++
+      return { list: [post(1)] }
+    },
+  })
+  assert.equal(searches, 4)
+  assert.equal(result.stoppedReason, 'pagination-stalled')
+  assert.equal(result.exhausted, false)
+})
+
+test('a large search-only subset triggers one review even after natural exhaustion', async () => {
+  let searches = 0
+  const result = await fetchAllPosts('42', {
+    browser: true,
+    async readPage(source) {
+      if (source === 'profile-feed') return { list: [] }
+      searches++
+      return { list: Array.from({ length: 20 }, (_, i) => post(i + searches)), since_id: '' }
+    },
+  })
+  assert.equal(searches, 2)
+  assert.equal(result.posts.length, 21)
+})
+
+test('music shares use track names from the page, including reposts, without detail requests', async () => {
+  const result = await fetchAllPosts('42', {
+    browser: true,
+    async readPage(source) {
+      if (source === 'profile-feed') return { list: [] }
+      return { since_id: '', list: [{
+        ...post(1), page_info: { object_type: 'audio', page_title: '歌曲 A' },
+        retweeted_status: { ...post(2), page_info: {
+          object_type: 'audio', page_title: '账号的微博音频', content1: '歌曲 B',
+        } },
+      }] }
+    },
+  }, { getRaw: () => assert.fail('unexpected detail request') })
+  assert.equal(result.posts[0].audioTitle, '歌曲 A')
+  assert.equal(result.posts[0].retweetedStatus.audioTitle, '歌曲 B')
+  assert.equal(result.audioTitleFailures, 0)
+})
+
+test('review error preserves the original union and reports the unresolved stall', async () => {
+  let searches = 0
+  const messages = []
+  const result = await fetchAllPosts('42', {
+    browser: true,
+    onSearchReview: message => messages.push(message),
+    async readPage(source, page) {
+      if (source === 'profile-feed') return { list: [post(2)], since_id: '' }
+      if (page === 1 && ++searches === 2) throw new Error('HTTP 414')
+      return { list: [post(1)] }
+    },
+  })
+  assert.match(messages.at(-1), /HTTP 414/)
+  assert.equal(result.stoppedReason, 'pagination-stalled')
+  assert.deepEqual(result.posts.map(p => p.id).sort(), ['1', '2'])
+})
+
+test('untitled audio is not a lookup failure, but invalid and failed details are', async () => {
+  const audio = { object_type: 'audio', page_title: '示例的微博音频' }
+  for (const [detail, expected] of [
+    [{ id: 1, page_info: audio }, 0],
+    [{ id: 1 }, 0],
+    [{ id: 2, page_info: { ...audio, page_title: '其他歌曲' } }, 1],
+    [{}, 1],
+    [new Error('request failed'), 1],
+  ]) {
+    const result = await fetchAllPosts('42', {
+      browser: true,
+      async readPage(source) {
+        if (source === 'profile-feed') return { list: [] }
+        return { since_id: '', list: [{ ...post(1), page_info: audio }] }
+      },
+    }, {
+      async getRaw() {
+        if (detail instanceof Error) throw detail
+        return detail
+      },
+    })
+    assert.equal(result.audioTitleFailures, expected)
+    assert.equal(result.posts[0].audioTitle, null)
+    assert.equal(result.posts[0].text, '测试')
+  }
+})

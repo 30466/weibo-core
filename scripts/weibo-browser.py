@@ -13,6 +13,12 @@ class BrowserError(Exception):
     pass
 
 
+class ListingHttpError(BrowserError):
+    def __init__(self, status, prefix=""):
+        self.status = status
+        super().__init__(f"{prefix}HTTP {status}")
+
+
 def login(context, page, seconds):
     page.goto("https://passport.weibo.com/sso/signin?entry=miniblog&source=miniblog&url=https://weibo.com/",
               wait_until="domcontentloaded")
@@ -53,7 +59,7 @@ class Timeline:
                                        timeout=20000) as initial:
             self.page.goto(url, wait_until="domcontentloaded")
         if initial.value.status != 200:
-            raise BrowserError(f"主页初始化 HTTP {initial.value.status}")
+            raise ListingHttpError(initial.value.status, "主页初始化 ")
         initial.value.body()
         self.page.wait_for_timeout(800)
         field = self.page.locator('input[placeholder^="搜索"][placeholder$="的微博"]')
@@ -62,6 +68,22 @@ class Timeline:
         self.page.get_by_text("搜索", exact=True).click(timeout=5000)
 
     def read(self, source, number):
+        # Only the first page can be restarted without losing a scroll cursor.
+        if number != 1:
+            return self._read_page(source, number)
+        for attempt in range(3):
+            try:
+                return self._read_page(source, number)
+            except ListingHttpError as exc:
+                if exc.status not in (500, 502, 503, 504) or attempt == 2:
+                    raise
+                delay = 2 ** attempt
+                label = "高级搜索" if source == "searchProfile" else "主页"
+                print(f"UID {self.uid} {label}第 1 页：{exc}，{delay} 秒后重试（{attempt + 2}/3）",
+                      file=sys.stderr)
+                self.page.wait_for_timeout(delay * 1000)
+
+    def _read_page(self, source, number):
         if number == 1:
             self.start(source)
         deadline = time.monotonic() + 20
@@ -87,7 +109,7 @@ class Timeline:
                 self.page.wait_for_timeout(250)
             response, query = self.pending.popleft()
             if response.status != 200:
-                raise BrowserError(f"HTTP {response.status}")
+                raise ListingHttpError(response.status)
             if query.get("uid") != [self.uid]:
                 raise BrowserError("网页返回的账号或页码与预期不符")
             if source == "searchProfile" and any(query.get(k) != ["1"] for k in

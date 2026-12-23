@@ -109,10 +109,10 @@ function listingLabel(source: ProfileListingEndpoint): string {
 }
 
 function stoppedReasonLabel(reason: string): string {
-  if (reason === 'exhausted') return '自然耗尽'
+  if (reason === 'exhausted') return '已翻到末页'
   if (reason === 'limit') return '达到数量限制'
   if (reason === 'max-pages') return '达到页数限制'
-  if (reason === 'pagination-stalled') return '分页停滞'
+  if (reason === 'pagination-stalled') return '整页均为已见帖子，未收到结束标记'
   return reason
 }
 
@@ -134,8 +134,17 @@ function logSourceComplete(
 
 function warnIncomplete(details: { fullTextFailures: number; audioTitleFailures: number }, label = '') {
   const { fullTextFailures, audioTitleFailures } = details
-  if (fullTextFailures || audioTitleFailures) {
-    console.warn(`${label}详情补全失败：正文 ${fullTextFailures} 条，音频标题 ${audioTitleFailures} 条。已保留列表内容。`)
+  const prefix = label ? `  ${label} ` : ''
+  if (fullTextFailures) console.warn(`${prefix}正文未补全 ${fullTextFailures} 条，已保留列表正文。`)
+  if (audioTitleFailures) console.warn(`${prefix}音频详情读取失败 ${audioTitleFailures} 条，已保留列表内容。`)
+}
+
+function warnPagination(crawl: CrawlResult['crawl'], label = '') {
+  if (!crawl.requestedAll || crawl.exhausted) return
+  for (const [key, stats] of Object.entries(crawl.sourceStats)) {
+    if (!stats || stats.exhausted) continue
+    const source = listingLabel(key as ProfileListingEndpoint)
+    console.warn(`  ⚠ ${label}${source}无法确认已到末页（${stoppedReasonLabel(stats.stoppedReason)}），合并结果可能漏帖。`)
   }
 }
 
@@ -443,6 +452,7 @@ async function cmdExport(uidArg: string | undefined, options: CommonOptions & { 
     detailClient,
     detailConcurrency: positiveInteger(options.detailConcurrency, '--detail-concurrency') ?? 3,
     outputDir: options.output,
+    onSearchReview: message => console.error(message),
     onPage: (page, _count, _total, source) => logSourceProgress('  ', page, source),
     onDetail: (count, total) => logDetailProgress('  ', count, total),
     onSourceComplete: (stats, source) => logSourceComplete('  ', stats, source),
@@ -464,12 +474,7 @@ async function cmdExport(uidArg: string | undefined, options: CommonOptions & { 
   }
   console.log(`JSON: ${exported.jsonPath}`)
   console.log(`CSV:  ${exported.csvPath}`)
-  if (!exported.result.crawl.exhausted && exported.result.crawl.requestedAll) {
-    console.warn(
-      `警告: 至少一个分页源未自然耗尽（${exported.result.crawl.stoppedReason}），` +
-      `本次并集可能不完整。`,
-    )
-  }
+  warnPagination(exported.result.crawl)
 }
 
 async function cmdSync(
@@ -597,6 +602,7 @@ async function cmdSync(
         fetchLongText: options.fullText !== false,
         detailConcurrency,
         outputDir: options.output,
+        onSearchReview: message => console.error(`  ${progressLabel} ${message}`),
         onPage: (page, _count, _total, source) => logSourceProgress(`  ${progressLabel} `, page, source),
         onDetail: (count, total) => logDetailProgress(`  ${progressLabel} `, count, total),
         onSourceComplete: (stats, source) => logSourceComplete(`  ${progressLabel} `, stats, source),
@@ -609,12 +615,7 @@ async function cmdSync(
       if (exported.result.crawl.filteredOutCount) {
         console.log(`  ${progressLabel} 已自动排除非本人/无作者占位 ${exported.result.crawl.filteredOutCount} 条\n`)
       }
-      if (exported.result.crawl.requestedAll && !exported.result.crawl.exhausted) {
-        console.warn(
-          `  ⚠ 至少一个分页源未自然耗尽（${exported.result.crawl.stoppedReason}），` +
-          `本次并集可能不完整。\n`,
-        )
-      }
+      warnPagination(exported.result.crawl, `${progressLabel} `)
       succeeded++
     } catch (error) {
       console.error(`  ${progressLabel} ✗ ${(error as Error).message}（用时 ${formatDuration(accountStartedAt)}）\n`)

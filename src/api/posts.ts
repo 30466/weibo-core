@@ -59,10 +59,15 @@ function extractAudioTitle(raw: RawObject): string | null {
   const candidates = [
     pageInfo.card_info?.title,
     pageInfo.media_info?.title,
+    // Music shares carry the track name here. Podcast cards often use
+    // page_title for a generic account label instead.
+    ...(String(pageInfo.object_type).toLowerCase() === 'audio'
+      ? [pageInfo.page_title, pageInfo.content1] : []),
   ]
   for (const candidate of candidates) {
-    const title = htmlToText(String(candidate ?? '')).trim()
-    if (title) return title
+    if (typeof candidate !== 'string') continue
+    const title = htmlToText(candidate).trim()
+    if (title && !/^(?:https?:\/\/|.*的微博音频$|微博音频$)/i.test(title)) return title
   }
   return null
 }
@@ -176,6 +181,7 @@ export async function getAccount(
 
 export interface FetchPostsOptions {
   browser?: boolean
+  onSearchReview?: (message: string) => void
   onListingBlocked?: () => void
   /** Optional web UI transport for both list sources. */
   readPage?: (source: ProfileListingEndpoint, page: number) => Promise<FeedData>
@@ -295,13 +301,16 @@ async function enrichAudioTitle(post: WeiboPost, client: WeiboApiClient): Promis
       locale: 'zh-CN',
       isGetLongText: 'true',
     })
+    if (String(raw.idstr ?? raw.id ?? raw.mid ?? '') !== post.id) return false
     if (post.mediaType === 'audio' && !post.audioTitle) {
       post.audioTitle = extractAudioTitle(raw)
     }
     if (post.retweetedStatus?.mediaType === 'audio' && !post.retweetedStatus.audioTitle) {
       post.retweetedStatus.audioTitle = extractAudioTitle(raw.retweeted_status ?? {})
     }
-    return !needsAudioTitle(post)
+    // A valid detail may have no usable title. Keep null without counting
+    // a successful lookup as a failed request.
+    return true
   } catch {
     return false
   }
@@ -378,8 +387,38 @@ async function collectPosts(
     options.profileFeedClient ?? client,
   )
 
+  const passes = [advanced, legacy]
+  const searchStats = { ...advanced.sourceStats['profile-search']! }
+  const feedIds = new Set(legacy.posts.map(post => post.id))
+  const searchOnly = advanced.posts.filter(post => !feedIds.has(post.id)).length
+  const stalled = advanced.stoppedReason === 'pagination-stalled'
+  // A clean end marker can still hide gaps in search. Recheck once when
+  // at least a typical timeline page depends on search alone.
+  if (options.browser && !options.limit && !options.maxPages && (stalled || searchOnly >= 20)) {
+    options.onSearchReview?.(stalled
+      ? '高级搜索整页重复，重新搜索一次'
+      : `有 ${searchOnly} 条仅来自高级搜索，重新搜索一次`)
+    try {
+      const review = await fetchPostsFromSource(uid, 'profile-search', sourceOptions, client)
+      passes.push(review)
+      const searchIds = new Set(advanced.posts.map(post => post.id))
+      const added = review.posts.filter(post => !searchIds.has(post.id) && !feedIds.has(post.id)).length
+      for (const post of review.posts) searchIds.add(post.id)
+      searchStats.pagesFetched += review.pagesFetched
+      searchStats.returnedCount = searchIds.size
+      searchStats.filteredOutCount += review.filteredOutCount
+      if (review.exhausted) {
+        searchStats.exhausted = true
+        searchStats.stoppedReason = 'exhausted'
+      }
+      options.onSearchReview?.(`高级搜索复查为并集新增 ${added} 条`)
+    } catch (error) {
+      options.onSearchReview?.(`⚠ 高级搜索复查失败，保留首轮结果：${(error as Error).message}`)
+    }
+  }
+
   const mergedById = new Map<string, WeiboPost>()
-  for (const sourceResult of [advanced, legacy]) {
+  for (const sourceResult of passes) {
     for (const post of sourceResult.posts) {
       const existing = mergedById.get(post.id)
       if (!existing) {
@@ -417,23 +456,23 @@ async function collectPosts(
 
   let stoppedReason: FetchPostsResult['stoppedReason']
   if (Number.isFinite(limit) && posts.length >= limit) stoppedReason = 'limit'
-  else if (advanced.exhausted && legacy.exhausted) stoppedReason = 'exhausted'
-  else if ([advanced.stoppedReason, legacy.stoppedReason].includes('pagination-stalled')) {
+  else if (searchStats.exhausted && legacy.exhausted) stoppedReason = 'exhausted'
+  else if ([searchStats.stoppedReason, legacy.stoppedReason].includes('pagination-stalled')) {
     stoppedReason = 'pagination-stalled'
   } else stoppedReason = 'max-pages'
 
   return {
     posts,
     listingSource: 'combined',
-    sourceStats: { ...advanced.sourceStats, ...legacy.sourceStats },
+    sourceStats: { 'profile-search': searchStats, ...legacy.sourceStats },
     // The two totals describe overlapping, internally inconsistent indexes;
     // summing them would not describe the union.
     reportedTotal: null,
-    pagesFetched: advanced.pagesFetched + legacy.pagesFetched,
+    pagesFetched: passes.reduce((sum, source) => sum + source.pagesFetched, 0),
     exhausted: stoppedReason === 'exhausted',
     stoppedReason,
     ...details,
-    filteredOutCount: advanced.filteredOutCount + legacy.filteredOutCount,
+    filteredOutCount: passes.reduce((sum, source) => sum + source.filteredOutCount, 0),
   }
 }
 
