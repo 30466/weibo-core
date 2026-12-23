@@ -1,6 +1,32 @@
-# weibo-core · 浏览器自动化版
+# weibo-core · 浏览器自动化版（browser-automation）
 
-`browser-automation` 使用可见 Chrome 登录和双源翻页。原版 `api-only` 通过 HTTP 登录和分页。两版保留相同的帖子合并、详情补全、JSON/CSV 导出和媒体下载逻辑。
+适合在桌面上观察抓取过程。Playwright 打开可见 Chrome，先提交高级搜索并滚动结果，再重新打开主页翻页。账号查询、正文和音频标题补全由浏览器页面发起，媒体文件仍由原下载器传输。
+
+## 两个版本怎么选
+
+| 功能 | `main` · 纯 API 版 | `browser-automation` · 浏览器自动化版 |
+| --- | --- | --- |
+| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chrome、装有 Playwright 的 Python 3 |
+| 首次登录 | 终端二维码，默认等待 60 秒再展示 | 直接打开微博官方登录页 |
+| 帖子采集 | HTTP 请求两个列表接口 | 操作网页并读取两个列表的响应 |
+| 默认批量调度 | 3 个账号并发，主页翻页先串行处理大账号，再并行处理最多 2 个普通账号 | 大小账号共用 2 个活动槽位，完成一个就补入下一个 |
+| 调整并发 | `--concurrency` 和 `--feed-concurrency` | `--slots`，也兼容旧调度参数 |
+
+两版都保留本人原创和转发，按帖子 ID 合并去重，导出 JSON 和 CSV。高级搜索结果可能随时间波动，两次导出的帖子集合可能不同。两版都可能遇到微博限流。
+
+<details>
+<summary>仅在需要切换版本时展开 · 切换到纯 API 版</summary>
+
+查看目标分支（[GitHub](https://github.com/30466/weibo-core/tree/main) · [Gitee](https://gitee.com/albert-chen04/weibo-core/tree/main)）。切换版本后请重新构建，以免 CLI 继续运行上一个版本的编译文件。
+
+```bash
+git fetch origin
+git -c checkout.defaultRemote=origin switch main
+npm install
+npm run build
+```
+
+</details>
 
 微博账号帖子抓取、导出与媒体下载 CLI。第一阶段支持按数字 UID、账号名称或 TXT 批量输入，持续翻页导出稳定的 JSON + CSV；第二阶段可按帖子即时解析并下载原图、GIF、Live Photo 和最高可用画质视频。
 
