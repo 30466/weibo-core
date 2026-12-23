@@ -90,6 +90,8 @@ export interface ExportAccountOptions extends FetchPostsOptions {
 
 export interface ExportPaths {
   result: CrawlResult
+  fullTextFailures: number
+  audioTitleFailures: number
   jsonPath: string
   csvPath: string
 }
@@ -103,7 +105,7 @@ export async function exportAccount(uid: string, options: ExportAccountOptions =
   const client = options.client ?? new WeiboApiClient()
   const profileFeedClient = options.profileFeedClient ?? client.createSibling()
   const account = options.account ?? await getAccount(uid, client)
-  if (account.statusesCount > SAFE_ACCOUNT_POST_THRESHOLD) {
+  if (!options.browser && !options.readPage && account.statusesCount > SAFE_ACCOUNT_POST_THRESHOLD) {
     const switchedToSafeMode = profileFeedClient.enableSafeMode()
     options.onLargeAccount?.(account.statusesCount, switchedToSafeMode)
   }
@@ -138,5 +140,6 @@ export async function exportAccount(uid: string, options: ExportAccountOptions =
   const { jsonPath, csvPath } = await reserveSnapshotPaths(accountDir, uid, result.updatedAt)
   await fsp.writeFile(jsonPath, JSON.stringify(result, null, 2), 'utf8')
   await fsp.writeFile(csvPath, postsToCsv(posts), 'utf8')
-  return { result, jsonPath, csvPath }
+  const { fullTextFailures, audioTitleFailures } = fetched
+  return { result, jsonPath, csvPath, fullTextFailures, audioTitleFailures }
 }

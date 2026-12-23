@@ -733,6 +733,23 @@ test('deep-page 414 retries the exact failed page twice before continuing', asyn
   )
 })
 
+test('414 diagnostic reports the configured number of attempts', async () => {
+  for (const retries of [1, 3]) {
+    const client = new WeiboApiClient({
+      retries,
+      session: { getCookie: async () => '', source: 'none' },
+      onRetry: () => {
+        client.cooldownUntil = 0
+        client.lastRequestAt = 0
+      },
+    })
+    client.desktopHttp.defaults.adapter = async config => ({
+      status: 414, statusText: 'URI Too Long', headers: {}, config, data: {},
+    })
+    await assert.rejects(client.get('/ajax/statuses/mymblog'), new RegExp(`共尝试 ${retries} 次`))
+  }
+})
+
 test('legacy timeline proactive pause defaults to every 40 requests', () => {
   assert.equal(SAFE_PAUSE_EVERY, 40)
 })

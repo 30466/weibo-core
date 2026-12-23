@@ -1,3 +1,4 @@
+import { browserTimeline } from '../browser.js'
 import { htmlToText } from '../html.js'
 import { mapConcurrent } from '../concurrency.js'
 import { nextBeijingMidnightUnix, toUtcIso } from '../time.js'
@@ -23,7 +24,7 @@ interface ProfileData {
   user?: RawObject
 }
 
-interface FeedData {
+export interface FeedData {
   total?: number | string
   since_id?: number | string
   list?: RawObject[]
@@ -174,6 +175,10 @@ export async function getAccount(
 }
 
 export interface FetchPostsOptions {
+  browser?: boolean
+  onListingBlocked?: () => void
+  /** Optional web UI transport for both list sources. */
+  readPage?: (source: ProfileListingEndpoint, page: number) => Promise<FeedData>
   limit?: number
   maxPages?: number
   fetchLongText?: boolean
@@ -336,6 +341,21 @@ export async function fetchAllPosts(
   options: FetchPostsOptions = {},
   client = new WeiboApiClient(),
 ): Promise<FetchPostsResult> {
+  if (!options.browser || options.readPage) return collectPosts(uid, options, client)
+
+  const timeline = browserTimeline(uid, await client.session.getCookie(), options.onListingBlocked)
+  try {
+    return await collectPosts(uid, { ...options, readPage: timeline.read }, client)
+  } finally {
+    await timeline.close()
+  }
+}
+
+async function collectPosts(
+  uid: string,
+  options: FetchPostsOptions,
+  client: WeiboApiClient,
+): Promise<FetchPostsResult> {
   const listingSource = options.listingSource ?? 'combined'
   if (listingSource !== 'combined') {
     const sourceClient = listingSource === 'profile-feed'
@@ -391,7 +411,9 @@ export async function fetchAllPosts(
     })
     .slice(0, limit)
 
-  const details = await enrichPostDetails(posts, options, client)
+  const details = options.enrichDetails === false
+    ? { fullTextFailures: 0, audioTitleFailures: 0 }
+    : await enrichPostDetails(posts, options, client)
 
   let stoppedReason: FetchPostsResult['stoppedReason']
   if (Number.isFinite(limit) && posts.length >= limit) stoppedReason = 'limit'
@@ -460,7 +482,9 @@ async function fetchPostsFromSource(
   let profileFeedDeepDelayApplied = false
 
   while (pagesFetched < maxPages && posts.length < limit) {
-    const data = await fetchProfilePage(uid, page, listingSource, searchEndTime, sinceId, client)
+    const data = options.readPage
+      ? await options.readPage(listingSource, page)
+      : await fetchProfilePage(uid, page, listingSource, searchEndTime, sinceId, client)
     pagesFetched++
     // `since_id` is the cursor for the next page. Never retain a cursor from
     // the previous response when the current response returns no usable one.
@@ -521,6 +545,7 @@ async function fetchPostsFromSource(
     }
     if (
       listingSource === 'profile-feed' &&
+      !options.readPage &&
       !profileFeedDeepDelayApplied &&
       profileFeedDeepThreshold > 0 &&
       profileFeedDeepDelayMs > 0 &&

@@ -16,10 +16,9 @@ import { AsyncTwoPhaseGate, mapConcurrent } from './concurrency.js'
 import {
   CREDENTIAL_PATH,
   clearCredential,
-  loginWithQr,
   saveCredential,
-  verifyCredential,
 } from './auth.js'
+import { browserLogin, BrowserRequests } from './browser.js'
 import { SessionManager } from './session.js'
 import { formatBeijingDateTime } from './time.js'
 import { publicMediaItem, resolvePostMedia } from './api/media.js'
@@ -31,6 +30,13 @@ import {
   type DownloadProgress,
 } from './downloader.js'
 import type { CrawlResult, WeiboAccount } from './types.js'
+
+const browserRequests = new BrowserRequests()
+
+async function verifyCredential(cookie: string): Promise<{ loggedIn: boolean; uid?: string }> {
+  const response = await browserRequests.request(cookie, '/ajax/profile/info', { uid: '1000000001' })
+  return { loggedIn: response.status === 200 && response.data?.ok === 1 }
+}
 
 interface CommonOptions {
   name?: string
@@ -65,6 +71,7 @@ function makeClient(
   scopeLabel = '',
 ): WeiboApiClient {
   return new WeiboApiClient({
+    browserRequests,
     delayMs: positiveInteger(delay, '--delay'),
     safeMode: safe,
     scheduler,
@@ -125,11 +132,11 @@ function logSourceComplete(
   )
 }
 
-function logProfileFeedDeepDelay(prefix: string, fetched: number, delayMs: number): void {
-  console.error(
-    `  ${prefix}旧时间线已收集 ${fetched} 条，` +
-    `后续请求间隔提高到 ${delayMs}ms`,
-  )
+function warnIncomplete(details: { fullTextFailures: number; audioTitleFailures: number }, label = '') {
+  const { fullTextFailures, audioTitleFailures } = details
+  if (fullTextFailures || audioTitleFailures) {
+    console.warn(`${label}详情补全失败：正文 ${fullTextFailures} 条，音频标题 ${audioTitleFailures} 条。已保留列表内容。`)
+  }
 }
 
 function logDetailProgress(prefix: string, count: number, total: number): void {
@@ -176,35 +183,14 @@ async function cmdLookup(keyword: string, options: { json?: boolean; delay?: str
   }
 }
 
-async function cmdLogin(options: { timeout?: string; qrFile?: string; activationDelay?: string }): Promise<void> {
-  const timeoutSeconds = positiveInteger(options.timeout, '--timeout') ?? 240
-  const activationDelaySeconds = positiveInteger(options.activationDelay, '--activation-delay') ?? 60
-  const qrFile = options.qrFile ? path.resolve(options.qrFile) : path.resolve('.cache', 'weibo', 'login-qr.png')
-  let cookie: string
-  try {
-    cookie = await loginWithQr({
-      timeoutMs: timeoutSeconds * 1000,
-      activationDelayMs: activationDelaySeconds * 1000,
-      qrFile,
-      onQr: terminalQr => {
-        console.log('\n请使用微博 APP 扫描二维码（微博 APP → 我的 → 扫一扫）：\n')
-        console.log(terminalQr)
-        console.log(`二维码图片: ${qrFile}`)
-        console.log(`等待扫码，${timeoutSeconds} 秒后超时...\n`)
-      },
-      onStatus: message => console.log(`  ${message}`),
-    })
-  } catch (error) {
-    throw new Error(
-      `${(error as Error).message}\n` +
-      '二维码持续失败时，可让 AI Agent 按项目 Skill 询问并执行浏览器备用登录。',
-    )
-  }
-  await saveCredential(cookie)
+async function cmdLogin(options: { timeout?: string }): Promise<void> {
+  const seconds = positiveInteger(options.timeout, '--timeout') ?? 240
+  console.log('请在打开的 Chrome 窗口中完成微博登录。')
+  const cookie = await browserLogin(seconds)
   const state = await verifyCredential(cookie)
-  if (state.loggedIn) console.log(`登录成功${state.uid ? `，UID ${state.uid}` : ''}`)
-  else console.warn('已取得并保存 SUB Cookie，但在线校验端点未返回账号信息；请运行 status 或直接执行抓取验证。')
-  console.log(`凭证已保存: ${CREDENTIAL_PATH}`)
+  if (!state.loggedIn) throw new Error('浏览器登录校验失败，未覆盖原有凭证')
+  await saveCredential(cookie)
+  console.log(`登录成功，凭证已保存到 ${CREDENTIAL_PATH}`)
 }
 
 async function cmdImportCookie(): Promise<void> {
@@ -411,30 +397,22 @@ async function cmdList(uidArg: string | undefined, options: CommonOptions & { js
   const scheduler = new WeiboRequestScheduler()
   const session = new SessionManager()
   const client = makeClient(options.delay, options.safe, scheduler, session)
-  const profileFeedClient = makeClient(options.delay, options.safe, scheduler, session)
   const detailClient = makeClient(options.delay, options.safe, scheduler, session)
   const uid = await resolveUid(uidArg, options.name, client)
   const limit = positiveInteger(options.limit, '--limit') ?? 30
   const account = await getAccount(uid, client)
-  if (account.statusesCount > SAFE_ACCOUNT_POST_THRESHOLD) {
-    profileFeedClient.enableSafeMode()
-    console.error(
-      `  账号资料显示 ${account.statusesCount} 条，超过 ${SAFE_ACCOUNT_POST_THRESHOLD}，` +
-      '旧时间线使用保守模式',
-    )
-  }
   const fetched = await fetchAllPosts(uid, {
     limit,
     maxPages: positiveInteger(options.maxPages, '--max-pages'),
     fetchLongText: options.fullText !== false,
-    profileFeedClient,
+    browser: true,
     detailClient,
     detailConcurrency: positiveInteger(options.detailConcurrency, '--detail-concurrency') ?? 3,
     onPage: (page, _count, _total, source) => logSourceProgress('  ', page, source),
-    onProfileFeedDeepDelay: (fetched, delayMs) => logProfileFeedDeepDelay('', fetched, delayMs),
     onDetail: (count, total) => logDetailProgress('  ', count, total),
     onSourceComplete: (stats, source) => logSourceComplete('  ', stats, source),
   }, client)
+  warnIncomplete(fetched)
   process.stderr.write('\n')
   if (options.json) {
     console.log(JSON.stringify({ account, ...fetched }, null, 2))
@@ -454,26 +432,18 @@ async function cmdExport(uidArg: string | undefined, options: CommonOptions & { 
   const scheduler = new WeiboRequestScheduler()
   const session = new SessionManager()
   const client = makeClient(options.delay, options.safe, scheduler, session)
-  const profileFeedClient = makeClient(options.delay, options.safe, scheduler, session)
   const detailClient = makeClient(options.delay, options.safe, scheduler, session)
   const uid = await resolveUid(uidArg, options.name, client)
   const exported = await exportAccount(uid, {
     client,
-    profileFeedClient,
+    browser: true,
     limit: positiveInteger(options.limit, '--limit'),
     maxPages: positiveInteger(options.maxPages, '--max-pages'),
     fetchLongText: options.fullText !== false,
     detailClient,
     detailConcurrency: positiveInteger(options.detailConcurrency, '--detail-concurrency') ?? 3,
     outputDir: options.output,
-    onLargeAccount: statusesCount => {
-      console.error(
-        `  账号资料显示 ${statusesCount} 条，超过 ${SAFE_ACCOUNT_POST_THRESHOLD}，` +
-        '旧时间线使用保守模式',
-      )
-    },
     onPage: (page, _count, _total, source) => logSourceProgress('  ', page, source),
-    onProfileFeedDeepDelay: (fetched, delayMs) => logProfileFeedDeepDelay('', fetched, delayMs),
     onDetail: (count, total) => logDetailProgress('  ', count, total),
     onSourceComplete: (stats, source) => logSourceComplete('  ', stats, source),
   })
@@ -488,6 +458,7 @@ async function cmdExport(uidArg: string | undefined, options: CommonOptions & { 
       `${stats.pagesFetched} 页，${stoppedReasonLabel(stats.stoppedReason)}`,
     )
   }
+  warnIncomplete(exported)
   if (exported.result.crawl.filteredOutCount) {
     console.log(`自动排除非本人/无作者占位: ${exported.result.crawl.filteredOutCount} 条`)
   }
@@ -503,7 +474,7 @@ async function cmdExport(uidArg: string | undefined, options: CommonOptions & { 
 
 async function cmdSync(
   file: string,
-  options: CommonOptions & { output?: string; concurrency?: string; feedConcurrency?: string },
+  options: CommonOptions & { output?: string; concurrency?: string; feedConcurrency?: string; slots?: string },
 ): Promise<void> {
   const syncStartedAt = Date.now()
   const entries = parseAccountList(await fsp.readFile(file, 'utf8'))
@@ -512,9 +483,14 @@ async function cmdSync(
   const scheduler = new WeiboRequestScheduler()
   const session = new SessionManager()
   const lookupClient = makeClient(options.delay, options.safe, scheduler, session, '账号解析')
-  const accountConcurrency = positiveInteger(options.concurrency, '--concurrency') ?? 3
-  const feedConcurrency = positiveInteger(options.feedConcurrency, '--feed-concurrency') ?? 2
+  if (options.slots !== undefined && !/^[1-9]\d*$/.test(options.slots)) throw new Error('--slots 必须是正整数')
+  const legacy = options.concurrency !== undefined || options.feedConcurrency !== undefined
+  const slots = positiveInteger(options.slots, '--slots') ?? (legacy ? undefined : 2)
+  const accountConcurrency = slots ?? positiveInteger(options.concurrency, '--concurrency') ?? 3
+  const feedConcurrency = slots ?? positiveInteger(options.feedConcurrency, '--feed-concurrency') ?? 2
   const detailConcurrency = positiveInteger(options.detailConcurrency, '--detail-concurrency') ?? 3
+  let blocked = false
+  let skipped = 0
   let succeeded = 0
   let failed = 0
 
@@ -534,7 +510,7 @@ async function cmdSync(
 
   const profiled: ResolvedSyncAccount[] = []
   if (resolved.length) {
-    console.log('\n预检账号资料（读取 API 报告的微博数，仅用于排序估计）')
+    console.log('\n预检账号资料（读取网页报告的微博数，仅用于排序估计）')
     for (const item of resolved) {
       try {
         const account = await getAccount(item.uid, lookupClient)
@@ -564,7 +540,7 @@ async function cmdSync(
       const rightCount = right.estimatedStatusesCount ?? -1
       return rightCount - leftCount || left.inputIndex - right.inputIndex
     })
-  const largePhaseCount = ordered.filter(item =>
+  const largePhaseCount = slots ? 0 : ordered.filter(item =>
     item.estimatedStatusesCount === null ||
     item.estimatedStatusesCount > SAFE_ACCOUNT_POST_THRESHOLD
   ).length
@@ -577,10 +553,11 @@ async function cmdSync(
     }
   }
   console.log(
+    slots ? `\n开始抓取：全部账号共用 ${slots} 个活动槽位，正文详情并发 ${detailConcurrency}\n` :
     `\n开始抓取：账号并发 ${accountConcurrency}，旧时间线超量阶段并发 1、` +
     `普通阶段并发 ${feedConcurrency}，` +
     `正文详情并发 ${detailConcurrency}，` +
-    `模式 ${options.safe ? '强制保守' : `自动（超过 ${SAFE_ACCOUNT_POST_THRESHOLD} 条时仅旧时间线切换保守）`}\n`,
+    '模式 可见浏览器双源分页\n',
   )
 
   await mapConcurrent(ordered, accountConcurrency, async ({
@@ -593,18 +570,26 @@ async function cmdSync(
     const accountStartedAt = Date.now()
     const isLargePhaseAccount = estimatedStatusesCount === null ||
       estimatedStatusesCount > SAFE_ACCOUNT_POST_THRESHOLD
-    const largePhaseLease = isLargePhaseAccount
+    const largePhaseLease = !slots && isLargePhaseAccount
       ? profileFeedPhases.createFirstPhaseLease()
       : undefined
     try {
+      if (blocked) {
+        skipped++
+        console.warn(`${progressLabel} 因列表受限未启动`)
+        return
+      }
       console.log(`${progressLabel} 开始`)
       const accountClient = makeClient(options.delay, options.safe, scheduler, session, progressLabel)
-      const profileFeedClient = makeClient(options.delay, options.safe, scheduler, session, progressLabel)
       const detailClient = makeClient(options.delay, options.safe, scheduler, session, progressLabel)
       const exported = await exportAccount(uid, {
         client: accountClient,
         account,
-        profileFeedClient,
+        browser: true,
+        onListingBlocked() {
+          if (!blocked) console.warn('网页列表请求受限，停止启动后续账号。')
+          blocked = true
+        },
         detailClient,
         profileFeedGate: largePhaseLease?.gate ?? profileFeedPhases.secondPhase,
         limit: positiveInteger(options.limit, '--limit'),
@@ -612,15 +597,7 @@ async function cmdSync(
         fetchLongText: options.fullText !== false,
         detailConcurrency,
         outputDir: options.output,
-        onLargeAccount: statusesCount => {
-          console.error(
-            `  ${progressLabel} 账号资料显示 ${statusesCount} 条，` +
-            `超过 ${SAFE_ACCOUNT_POST_THRESHOLD}，旧时间线使用保守模式`,
-          )
-        },
         onPage: (page, _count, _total, source) => logSourceProgress(`  ${progressLabel} `, page, source),
-        onProfileFeedDeepDelay: (fetched, delayMs) =>
-          logProfileFeedDeepDelay(`${progressLabel} `, fetched, delayMs),
         onDetail: (count, total) => logDetailProgress(`  ${progressLabel} `, count, total),
         onSourceComplete: (stats, source) => logSourceComplete(`  ${progressLabel} `, stats, source),
       })
@@ -628,6 +605,7 @@ async function cmdSync(
         `  ${progressLabel} ✓ ${exported.result.account.screenName}: ` +
         `${exported.result.crawl.exportedCount} 条，用时 ${formatDuration(accountStartedAt)}\n`,
       )
+      warnIncomplete(exported, progressLabel)
       if (exported.result.crawl.filteredOutCount) {
         console.log(`  ${progressLabel} 已自动排除非本人/无作者占位 ${exported.result.crawl.filteredOutCount} 条\n`)
       }
@@ -648,18 +626,17 @@ async function cmdSync(
       largePhaseLease?.complete()
     }
   })
+  if (skipped) console.warn(`未启动 ${skipped} 个账号`)
   console.log(`同步完成：成功 ${succeeded}，失败 ${failed}，总用时 ${formatDuration(syncStartedAt)}`)
   if (failed) process.exitCode = 1
 }
 
 const program = new Command()
-program.name('weibo').description('微博帖子抓取、导出与媒体下载工具（API 优先）').version('0.2.0')
+program.name('weibo').description('微博帖子抓取、导出与媒体下载工具（可见浏览器双源分页）').version('0.2.0')
 
 program.command('login')
-  .description('使用纯 HTTP 二维码登录微博（默认方式，不启动浏览器）')
-  .option('--timeout <seconds>', '扫码等待超时秒数', '240')
-  .option('--activation-delay <seconds>', '生成后等待再展示，规避二维码同步延迟', '60')
-  .option('--qr-file <path>', '同时保存二维码 PNG', '.cache/weibo/login-qr.png')
+  .description('打开可见 Chrome 登录微博并校验凭证')
+  .option('--timeout <seconds>', '浏览器登录超时秒数', '240')
   .action(cmdLogin)
 
 program.command('import-cookie')
@@ -678,7 +655,7 @@ program.command('lookup')
   .description('按账号名称搜索 UID')
   .argument('<keyword>', '微博账号名称或关键词')
   .option('--json', '输出 JSON')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
   .action(cmdLookup)
 
 program.command('list')
@@ -687,21 +664,21 @@ program.command('list')
   .option('--name <name>', '按账号名称精确匹配')
   .option('--limit <N>', '最多显示多少条', '30')
   .option('--max-pages <N>', '最多抓取页数')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
-  .option('--safe', '整个命令从头使用 600ms 保守节流，并每 40 页暂停 20 秒')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
+  .option('--safe', '对浏览器内的资料和详情请求使用保守节流')
   .option('--detail-concurrency <N>', '长微博正文与音频标题详情并发数', '3')
   .option('--no-full-text', '不额外获取长微博全文')
   .option('--json', '输出 JSON')
   .action(cmdList)
 
 program.command('export')
-  .description('导出账号帖子到 JSON + CSV（默认持续翻页至 API 耗尽）')
+  .description('导出账号帖子到 JSON + CSV（默认持续翻页至两个网页列表耗尽）')
   .argument('[uid]', '微博数字 UID')
   .option('--name <name>', '按账号名称精确匹配')
   .option('--limit <N>', '只导出前 N 条（默认不限制）')
   .option('--max-pages <N>', '最多抓取页数（默认不限制）')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
-  .option('--safe', '整个命令从头使用 600ms 保守节流，并每 40 页暂停 20 秒')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
+  .option('--safe', '对浏览器内的资料和详情请求使用保守节流')
   .option('--detail-concurrency <N>', '长微博正文与音频标题详情并发数', '3')
   .option('--no-full-text', '不额外获取长微博全文')
   .option('--output <dir>', '输出根目录', 'data')
@@ -712,10 +689,11 @@ program.command('sync')
   .argument('<file>', '账号列表 TXT 路径')
   .option('--limit <N>', '每个账号只导出前 N 条（默认不限制）')
   .option('--max-pages <N>', '每个账号最多抓取页数（默认不限制）')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
-  .option('--safe', '整个命令从头使用 600ms 保守节流，并每 40 页暂停 20 秒')
-  .option('--concurrency <N>', '同时抓取的账号数', '3')
-  .option('--feed-concurrency <N>', '超量阶段结束后，普通账号同时进入旧时间线的数量', '2')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
+  .option('--safe', '对浏览器内的资料和详情请求使用保守节流')
+  .option('--slots <N>', '所有账号共用 N 个活动槽位（默认 2），优先于旧并发参数')
+  .option('--concurrency <N>', '使用旧调度，设置账号并发数')
+  .option('--feed-concurrency <N>', '使用旧调度，设置普通账号主页并发数')
   .option('--detail-concurrency <N>', '每个账号的长微博正文与音频标题详情并发数', '3')
   .option('--no-full-text', '不额外获取长微博全文')
   .option('--output <dir>', '输出根目录', 'data')
@@ -725,7 +703,7 @@ program.command('media')
   .description('即时解析一条微博可下载的原图、Live Photo、视频和音频（不显示临时 URL）')
   .argument('<post>', '微博帖子 ID/BID 或帖子链接')
   .option('--no-retweet', '不解析被转发原帖的媒体')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
   .option('--json', '输出不含临时 CDN URL 的 JSON')
   .action(cmdMedia)
 
@@ -738,7 +716,7 @@ program.command('download')
   .option('--audios-only', '只下载微博音频')
   .option('--no-retweet', '不下载被转发原帖的媒体')
   .option('--force', '重新下载并覆盖已完成的同名文件')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
   .option('--json', '只输出结果 JSON')
   .action(cmdDownload)
 
@@ -754,11 +732,11 @@ program.command('batch-download')
   .option('--audios-only', '只下载微博音频')
   .option('--no-retweet', '不下载被转发原帖的媒体')
   .option('--force', '重新下载并覆盖已完成的同名文件')
-  .option('--delay <ms>', 'API 最小请求间隔（毫秒）')
+  .option('--delay <ms>', '浏览器内查询与详情最小请求间隔（毫秒）')
   .option('--json', '只输出结果 JSON')
   .action(cmdBatchDownload)
 
 program.parseAsync(process.argv).catch(error => {
   console.error(`错误: ${(error as Error).message}`)
   process.exitCode = 1
-})
+}).finally(() => browserRequests.close())

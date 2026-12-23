@@ -1,3 +1,4 @@
+import type { BrowserRequests } from '../browser.js'
 import axios, { type AxiosInstance } from 'axios'
 import { SessionManager } from '../session.js'
 
@@ -58,6 +59,7 @@ export interface WeiboPauseInfo {
 }
 
 export interface WeiboApiClientOptions {
+  browserRequests?: BrowserRequests
   delayMs?: number
   retries?: number
   safeMode?: boolean
@@ -88,6 +90,7 @@ export class WeiboRequestScheduler {
 export class WeiboApiClient {
   private readonly mobileHttp: AxiosInstance
   private readonly desktopHttp: AxiosInstance
+  readonly browserRequests?: BrowserRequests
   readonly session: SessionManager
   private requestDelayMs: number
   private readonly retries: number
@@ -120,6 +123,7 @@ export class WeiboApiClient {
     this.retries = options.retries ?? 3
     this.onRetry = options.onRetry
     this.onPause = options.onPause
+    this.browserRequests = options.browserRequests
     this.session = options.session ?? new SessionManager()
     this.mobileHttp = axios.create({
       baseURL: 'https://m.weibo.cn',
@@ -221,6 +225,7 @@ export class WeiboApiClient {
       safeMymblogPauseMs: this.safeMymblogPauseMs,
       scheduler: this.scheduler,
       session: this.session,
+      browserRequests: this.browserRequests,
       onRetry: this.onRetry,
       onPause: this.onPause,
     })
@@ -247,13 +252,15 @@ export class WeiboApiClient {
       let retryStatus: number | undefined
       try {
         const http = path.startsWith('/ajax/') ? this.desktopHttp : this.mobileHttp
-        const response = await http.get<WeiboEnvelope<T>>(path, {
-          params,
-          headers: {
-            Cookie: cookie,
-            'X-XSRF-TOKEN': cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/)?.[1] ?? '',
-          },
-        })
+        const response = this.browserRequests
+          ? await this.browserRequests.request(cookie, path, params)
+          : await http.get<WeiboEnvelope<T>>(path, {
+            params,
+            headers: {
+              Cookie: cookie,
+              'X-XSRF-TOKEN': cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/)?.[1] ?? '',
+            },
+          })
 
         const body = response.data
         if (response.status === 200 && body && body.ok === 1 && body.data !== undefined) {
@@ -312,7 +319,7 @@ export class WeiboApiClient {
     }
 
     const suffix = lastError instanceof WeiboApiError && lastError.status === 414
-      ? '微博网关在深分页期间连续 3 次拒绝同一页请求；这不代表登录过期，可稍后续跑失败账号或增大 --delay。'
+      ? `微博网关拒绝了分页请求（该页共尝试 ${this.retries} 次）；这不代表登录过期，可稍后续跑失败账号或增大 --delay。`
       : this.session.source === 'configured-cookie'
         ? '请检查 WEIBO_COOKIE 是否有效，或适当增大请求间隔。'
         : '本地登录凭证可能已过期；请先运行 node bin/weibo.js status 确认。'
@@ -337,17 +344,19 @@ export class WeiboApiClient {
         const http = path.startsWith('/ajax/') || path.startsWith('/tv/')
           ? this.desktopHttp
           : this.mobileHttp
-        const response = await http.request<T>({
-          method,
-          url: path,
-          params,
-          data,
-          headers: {
-            Cookie: cookie,
-            'X-XSRF-TOKEN': cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/)?.[1] ?? '',
-            ...extraHeaders,
-          },
-        })
+        const response = this.browserRequests
+          ? await this.browserRequests.request(cookie, path, params, method, data, extraHeaders)
+          : await http.request<T>({
+            method,
+            url: path,
+            params,
+            data,
+            headers: {
+              Cookie: cookie,
+              'X-XSRF-TOKEN': cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/)?.[1] ?? '',
+              ...extraHeaders,
+            },
+          })
         const body = response.data as T & { ok?: number; msg?: string; error?: string }
 
         if (response.status === 200 && body && typeof body === 'object') {
@@ -420,19 +429,21 @@ export class WeiboApiClient {
       await this.throttle()
       const cookie = await this.session.getCookie()
       try {
-        const response = await axios.get<string>(url, {
-          params,
-          timeout: 30_000,
-          validateStatus: () => true,
-          headers: {
-            Cookie: cookie,
-            Accept: 'text/html,application/xhtml+xml',
-            Referer: 'https://s.weibo.com/',
-            'User-Agent':
-              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ' +
-              'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
-          },
-        })
+        const response = this.browserRequests
+          ? await this.browserRequests.request(cookie, url, params)
+          : await axios.get<string>(url, {
+            params,
+            timeout: 30_000,
+            validateStatus: () => true,
+            headers: {
+              Cookie: cookie,
+              Accept: 'text/html,application/xhtml+xml',
+              Referer: 'https://s.weibo.com/',
+              'User-Agent':
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ' +
+                'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
+            },
+          })
         if (response.status === 200 && typeof response.data === 'string' && response.data.length > 0) return response.data
         const retryable = [403, 418, 429, 432].includes(response.status) || response.status >= 500
         lastError = new WeiboApiError(`微博网页请求失败 [${url}]: HTTP ${response.status}`, response.status, retryable)
