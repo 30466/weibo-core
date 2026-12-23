@@ -1,12 +1,14 @@
 # weibo-core · 浏览器自动化版（browser-automation）
 
-适合在桌面上观察抓取过程。Playwright 打开可见 Chrome，先提交高级搜索并滚动结果，再重新打开主页翻页。账号查询、正文和音频标题补全由浏览器页面发起，媒体文件仍由原下载器传输。
+适合在桌面上观察抓取过程。Playwright 打开可见 Chromium，先提交高级搜索并滚动结果，再重新打开主页翻页。账号查询、正文和音频标题补全由浏览器页面发起，媒体文件仍由原下载器传输。
+
+[直接查看 Playwright 与 Chromium 安装步骤](#安装与登录)
 
 ## 两个版本怎么选
 
 | 功能 | `main` · 纯 API 版 | `browser-automation` · 浏览器自动化版 |
 | --- | --- | --- |
-| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chrome、装有 Playwright 的 Python 3 |
+| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chromium、装有 Playwright 的 Python 3 |
 | 首次登录 | 终端二维码，默认等待 60 秒再展示 | 直接打开微博官方登录页 |
 | 帖子采集 | HTTP 请求两个列表接口 | 操作网页并读取两个列表的响应 |
 | 默认批量调度 | 3 个账号并发，主页翻页先串行处理大账号，再并行处理最多 2 个普通账号 | 大小账号共用 2 个活动槽位，完成一个就补入下一个 |
@@ -42,7 +44,7 @@ npm run build
 
 ## 实现选择
 
-CLI 通过 Playwright 操作微博个人页并读取网页实际返回的列表响应。名称查询、账号资料、长正文、音频标题和媒体详情由另一个可见的 Chrome 页面通过同源 fetch 发出，查询进度显示在页面右上角。需要搜索结果 HTML 时打开搜索页。文件传输仍由原下载器处理，以保留断点续传和 CDN 凭证隔离。涉及的端点如下。
+CLI 通过 Playwright 操作微博个人页并读取网页实际返回的列表响应。名称查询、账号资料、长正文、音频标题和媒体详情由另一个可见的 Chromium 页面通过同源 fetch 发出，查询进度显示在页面右上角。需要搜索结果 HTML 时打开搜索页。文件传输仍由原下载器处理，以保留断点续传和 CDN 凭证隔离。涉及的端点如下。
 
 - 名称搜索：`weibo.com/ajax/side/search`；
 - 账号资料：`weibo.com/ajax/profile/info?uid=...`；
@@ -90,19 +92,79 @@ CLI 通过 Playwright 操作微博个人页并读取网页实际返回的列表�
 
 ## 安装与登录
 
-需要 Node.js 20+、可见桌面、Chrome 和带有 Playwright 的 Python 3。程序不会安装或下载浏览器。默认使用 `python3`，也可在项目根目录的 `.env` 配置 `WEIBO_PYTHON=/path/to/venv/bin/python` 复用已有环境。
+需要 Node.js 20+、Python 3（建议 3.11 或更新版本）和能显示窗口的桌面环境。Node.js 运行 CLI，Python Playwright 负责控制浏览器。**Playwright 库和 Chromium 浏览器二进制需要分开安装**。以下命令均在 `browser-automation` 分支的项目根目录运行。
+
+### 1. 安装项目依赖
 
 ```bash
 npm install
 npm run build
+```
+
+### 2. 安装 Python Playwright 和配套 Chromium
+
+macOS / Linux（Bash、Zsh）
+
+```bash
+python3 -m venv .venv
+export WEIBO_PYTHON="$PWD/.venv/bin/python"
+"$WEIBO_PYTHON" -m pip install playwright
+"$WEIBO_PYTHON" -m playwright install chromium
+"$WEIBO_PYTHON" scripts/browser_runtime.py
+```
+
+Windows（PowerShell）
+
+```powershell
+py -3 -m venv .venv
+$env:WEIBO_PYTHON = (Resolve-Path .venv\Scripts\python.exe).Path
+& $env:WEIBO_PYTHON -m pip install playwright
+& $env:WEIBO_PYTHON -m playwright install chromium
+& $env:WEIBO_PYTHON scripts/browser_runtime.py
+```
+
+最后一行是离线自检，打印 Python 和预期的 Chromium 可执行文件路径，打开可见窗口显示 `Browser OK`，约两秒后关闭。看到 `启动成功 chromium` 即可。自检不访问微博，不使用登录凭证。
+
+**让配置在新终端继续生效**：在项目根目录的 `.env` 中添加或更新下面一行，按系统二选一。若已安装 Python Playwright，也可以直接填写对应 Python 解释器的绝对路径，跳过创建环境和安装库的步骤。
+
+```dotenv
+# macOS / Linux
+WEIBO_PYTHON=.venv/bin/python
+# Windows 请改用下一行，删除行首的 # 和空格
+# WEIBO_PYTHON=.venv/Scripts/python.exe
+```
+
+`WEIBO_PYTHON` 指向 Python 解释器，未设置时 CLI 使用 `python3`。单独运行 Python 自检时，直接使用上面的解释器路径即可，Python 脚本不会读取项目的 `.env`。
+
+### 3. 确认浏览器二进制
+
+Playwright 会查找与当前 Python 包版本匹配的 Chromium，无需手动复制可执行文件或安装 ChromeDriver。默认缓存位置如下，具体文件以自检打印的路径为准。
+
+| 系统 | 浏览器缓存目录 |
+| --- | --- |
+| macOS | `~/Library/Caches/ms-playwright` |
+| Linux | `~/.cache/ms-playwright` |
+| Windows | `%USERPROFILE%\AppData\Local\ms-playwright` |
+
+- **出现 `No module named playwright`**：确认当前解释器与 `WEIBO_PYTHON` 指向同一个环境，并用该解释器执行 `-m pip install playwright`。
+- **出现 `Executable doesn't exist` 或 `启动成功 chrome`**：当前环境缺少配套 Chromium 时，程序会尝试系统安装的 Google Chrome。若要使用配套 Chromium，请用同一个解释器重新执行 `-m playwright install chromium`。升级 Playwright 或复用其他项目的环境后也应重新自检。仅运行 `npx playwright install chromium` 可能安装了另一个版本。
+- **自定义缓存目录**：将 `PLAYWRIGHT_BROWSERS_PATH` 设为同一绝对目录，在安装浏览器、自检和运行 CLI 时都保持该环境变量生效。
+- **Linux 缺少系统库**：可用同一解释器执行 `-m playwright install --with-deps chromium`，安装系统依赖可能需要管理员权限。无图形桌面的服务器可使用 `main` 分支。
+
+更多信息见 [Playwright Python 安装指南](https://playwright.dev/python/docs/intro)和[浏览器二进制管理](https://playwright.dev/python/docs/browsers)。
+
+### 4. 登录微博
+
+```bash
 node bin/weibo.js status
 # 首次使用或登录失效时
 node bin/weibo.js login
+node bin/weibo.js status
 ```
 
 `login` 直接打开微博官方登录页，按网页提示登录，无需等待终端二维码。默认等待用户操作 240 秒，可用 `--timeout` 调整。登录跳转后先在线校验，再以 `0600` 权限保存到 `.cache/weibo/credential.json`。已有有效凭证可直接复用。手动配置的 `WEIBO_COOKIE` 优先于保存的凭证。`import-cookie` 仅从标准输入读取，`logout` 删除本地保存的凭证。
 
-每个抓取账号启动一个独立可见的 Chrome 窗口，不访问日常浏览器配置。打开主页并等待初始列表加载，点击搜索框旁的下拉按钮，提交六项全选的高级搜索，逐页滚动。随后重新打开主页，从第一页翻完普通时间线。程序校验来源、UID、页码和搜索选项。若网页重复提交内容一致的第一页，只计一次。请求报错、跳页、超时或需要验证时停止该账号，窗口最多保留 30 秒供检查。遇到页面结构变化请检查终端中的来源和页码。关闭窗口会中断当前账号。
+每个抓取账号启动一个独立可见的 Chromium 窗口，不访问日常浏览器配置。打开主页并等待初始列表加载，点击搜索框旁的下拉按钮，提交六项全选的高级搜索，逐页滚动。随后重新打开主页，从第一页翻完普通时间线。程序校验来源、UID、页码和搜索选项。若网页重复提交内容一致的第一页，只计一次。请求报错、跳页、超时或需要验证时停止该账号，窗口最多保留 30 秒供检查。遇到页面结构变化请检查终端中的来源和页码。关闭窗口会中断当前账号。
 
 CLI 的 `list`、`export`、`sync` 默认采用以上流程。直接使用 TypeScript 库时，`{ browser: true }` 控制列表窗口。查询与详情由传入的客户端决定，CLI 为它们配置共享的 `BrowserRequests`，在命令结束后关闭。Agent 操作说明见 [SKILL.md](.agents/skills/weibo-core/SKILL.md)。
 

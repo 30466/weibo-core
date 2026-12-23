@@ -1,11 +1,11 @@
 ---
 name: weibo-core
-description: Operate the local weibo-core CLI to log in to Weibo, resolve account names or UIDs, crawl/export posts, download original images, highest-available-quality videos, and Weibo audio, and process TXT account lists. Use this skill whenever the user asks to抓取微博账号帖子、按微博名称或 UID 导出、批量同步微博账号、下载微博原图、视频或音频、检查微博登录，或处理 weibo-core。浏览器版使用可见 Chrome 登录和双源翻页。
+description: Operate the local weibo-core CLI to log in to Weibo, resolve account names or UIDs, crawl/export posts, download original images, highest-available-quality videos, and Weibo audio, and process TXT account lists. Use this skill whenever the user asks to抓取微博账号帖子、按微博名称或 UID 导出、批量同步微博账号、下载微博原图、视频或音频、检查微博登录，或处理 weibo-core。浏览器版使用可见 Chromium 登录和双源翻页。
 ---
 
 # weibo-core
 
-在项目根目录确认 Node.js 20+、已安装依赖、Chrome 和可导入 Playwright 的 Python。可通过 `WEIBO_PYTHON` 指定解释器。不要自动安装浏览器或控制库。源码修改后运行 `npm run build`。
+在项目根目录确认 Node.js 20+、已安装依赖、Chromium 和可导入 Playwright 的 Python。可通过 `WEIBO_PYTHON` 指定解释器。不要自动安装浏览器或控制库。源码修改后运行 `npm run build`。
 
 先运行 `node bin/weibo.js status`。有效时直接使用已有会话，失效时运行 `node bin/weibo.js login` 打开可见官方登录页，由用户完成登录。无需等待 60 秒。校验成功才保存凭证。只有用户明确要求时运行 `logout`。
 
@@ -49,7 +49,7 @@ TXT 每行可写数字 UID、微博主页 URL 或账号名称；空行、`#` 注
 
 ## 浏览器分页
 
-由 CLI 直接控制可见 Chrome，先提交六项全选的高级搜索，再重新打开主页翻页。名称查询、资料、正文和媒体详情在另一个可见 Chrome 页面同源请求，下载文件仍用原下载器。默认所有账号共享两个活动槽位。使用 `--slots N` 指定槽位数。仅传旧并发参数时保留原调度。三槽实测遇到 414，不能保证两槽始终不会限流。网页报错时检查窗口和终端显示的来源、页码，不把受限、失败或停滞当作自然耗尽。不要另开进程反复请求被限制的页面。长时间对照可使用 macOS 的 `caffeinate -i` 保持唤醒。
+由 CLI 直接控制可见 Chromium，先提交六项全选的高级搜索，再重新打开主页翻页。名称查询、资料、正文和媒体详情在另一个可见 Chromium 页面同源请求，下载文件仍用原下载器。默认所有账号共享两个活动槽位。使用 `--slots N` 指定槽位数。仅传旧并发参数时保留原调度。三槽实测遇到 414，不能保证两槽始终不会限流。网页报错时检查窗口和终端显示的来源、页码，不把受限、失败或停滞当作自然耗尽。不要另开进程反复请求被限制的页面。长时间对照可使用 macOS 的 `caffeinate -i` 保持唤醒。
 
 ## 输出边界
 

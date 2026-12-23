@@ -25,3 +25,7 @@
 .vscode/
 *.swp
 *.swo
+
+# Python browser environment
+/.venv/
+__pycache__/

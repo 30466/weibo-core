@@ -27,7 +27,7 @@ function openWindow() {
     },
     async read(): Promise<Reply> {
       const line = await lines.next()
-      if (line.done) throw new Error('浏览器进程已退出，请检查 WEIBO_PYTHON、Playwright 和 Chrome')
+      if (line.done) throw new Error('浏览器进程已退出，请检查 WEIBO_PYTHON、Playwright 和 Chromium')
       let reply: Reply
       try {
         reply = JSON.parse(line.value)

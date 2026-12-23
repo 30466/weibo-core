@@ -185,7 +185,7 @@ async function cmdLookup(keyword: string, options: { json?: boolean; delay?: str
 
 async function cmdLogin(options: { timeout?: string }): Promise<void> {
   const seconds = positiveInteger(options.timeout, '--timeout') ?? 240
-  console.log('请在打开的 Chrome 窗口中完成微博登录。')
+  console.log('请在打开的浏览器窗口中完成微博登录。')
   const cookie = await browserLogin(seconds)
   const state = await verifyCredential(cookie)
   if (!state.loggedIn) throw new Error('浏览器登录校验失败，未覆盖原有凭证')
@@ -635,7 +635,7 @@ const program = new Command()
 program.name('weibo').description('微博帖子抓取、导出与媒体下载工具（可见浏览器双源分页）').version('0.2.0')
 
 program.command('login')
-  .description('打开可见 Chrome 登录微博并校验凭证')
+  .description('打开可见浏览器登录微博并校验凭证')
   .option('--timeout <seconds>', '浏览器登录超时秒数', '240')
   .action(cmdLogin)
 

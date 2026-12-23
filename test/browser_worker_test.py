@@ -1,10 +1,12 @@
 """Offline checks for the visible browser worker. Run with the Playwright interpreter."""
 import runpy
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 worker = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "weibo-browser.py"))
 Timeline = worker["Timeline"]
 BrowserError = worker["BrowserError"]
