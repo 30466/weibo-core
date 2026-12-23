@@ -103,6 +103,8 @@ npm run build
 
 ### 2. 安装 Python Playwright 和配套 Chromium
 
+已有环境时，先用对应的 Python 解释器执行 `python -m playwright --version` 检查库，再运行 `python scripts/browser_runtime.py` 检查可执行文件。自检成功可跳过安装和下载。下面的命令用于新环境，若想复用缓存，可先跳过 `install chromium` 一行，自检失败后再执行。
+
 macOS / Linux（Bash、Zsh）
 
 ```bash
