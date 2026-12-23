@@ -1,12 +1,12 @@
-# weibo-core · 纯 API 版（main，默认分支）
+# weibo-core · 纯 API 版（api-only）
 
 适合在终端或没有桌面的服务器上运行。CLI 直接请求微博接口，按顺序抓取高级搜索和主页时间线。二维码登录失败时可借助浏览器获取登录凭证，程序不会自动切换到浏览器回补帖子。
 
 ## 两个版本怎么选
 
-| 功能 | `main` · 纯 API 版 | `browser-automation` · 浏览器自动化版 |
+| 功能 | `api-only` · 纯 API 版 | `main` · 浏览器自动化版 |
 | --- | --- | --- |
-| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chrome、装有 Playwright 的 Python 3 |
+| 运行环境 | Node.js 20+ | Node.js 20+、可见桌面、Chromium、装有 Playwright 的 Python 3 |
 | 首次登录 | 终端二维码，默认等待 60 秒再展示 | 直接打开微博官方登录页 |
 | 帖子采集 | HTTP 请求两个列表接口 | 操作网页并读取两个列表的响应 |
 | 默认批量调度 | 3 个账号并发，主页翻页先串行处理大账号，再并行处理最多 2 个普通账号 | 大小账号共用 2 个活动槽位，完成一个就补入下一个 |
@@ -17,11 +17,11 @@
 <details>
 <summary>仅在需要切换版本时展开 · 切换到浏览器自动化版</summary>
 
-查看目标分支（[GitHub](https://github.com/30466/weibo-core/tree/browser-automation) · [Gitee](https://gitee.com/albert-chen04/weibo-core/tree/browser-automation)）。切换版本后请重新构建，以免 CLI 继续运行上一个版本的编译文件。
+查看目标分支（[GitHub](https://github.com/30466/weibo-core/tree/main) · [Gitee](https://gitee.com/albert-chen04/weibo-core/tree/main)）。切换版本后请重新构建，以免 CLI 继续运行上一个版本的编译文件。
 
 ```bash
 git fetch origin
-git -c checkout.defaultRemote=origin switch browser-automation
+git -c checkout.defaultRemote=origin switch main
 npm install
 npm run build
 ```
